@@ -464,6 +464,16 @@ private fun AdvancedPage(state: UiState, settings: Settings, two: Boolean, canOv
                     { Row("Needs “Display over other apps”") { SmallButton("Allow", onClick = onAllowOverlay) } }
                 } else null,
                 { ToggleRow("Portal voice processing", "Echo and noise cancelling", settings.voiceProcessing) { settings.voiceProcessing = it; changed(true) } },
+                {
+                    val gains = listOf(1f, 4f, 8f, 12f, 16f)
+                    val selectedGain = gains.indices.minBy { kotlin.math.abs(gains[it] - settings.micGain) }
+                    ChoiceBlock("Mic gain", "Boost quiet microphones (e.g. MeePet) for wake word") {
+                        Segmented(listOf("1x", "4x", "8x", "12x", "16x"), selectedGain) { i ->
+                            settings.micGain = gains[i]
+                            changed(false)
+                        }
+                    }
+                },
                 { ToggleRow("Muse’s own voice", "For one-question answers", settings.museVoice) { settings.museVoice = it; changed(false) } },
             ))
             Column(Modifier.fillMaxWidth().padding(top = u.d(10)).clip(RoundedCornerShape(u.d(24))).background(Glass).padding(u.d(24)),

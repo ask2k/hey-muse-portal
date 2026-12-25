@@ -194,7 +194,7 @@ object Assistant {
         refreshDevice()
 
         earsWanted = settings.sensitivity
-        mic = Mic(context, { settings.voiceProcessing }, ::micState, ::onAudio).also { it.start() }
+        mic = Mic(context, { settings.voiceProcessing }, { settings.micGain }, ::micState, ::onAudio).also { it.start() }
     }
 
     /**

@@ -81,6 +81,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("voice_processing", true)
         set(v) = prefs.edit().putBoolean("voice_processing", v).apply()
 
+    /** Software microphone gain multiplier (1f = off). MeePet defaults to 12x (~+21.6 dB). */
+    var micGain: Float
+        get() = prefs.getFloat("mic_gain", defaultMicGain())
+        set(v) = prefs.edit().putFloat("mic_gain", v.coerceIn(1f, 32f)).apply()
+
     var startOnBoot: Boolean
         get() = prefs.getBoolean("start_on_boot", true)
         set(v) = prefs.edit().putBoolean("start_on_boot", v).apply()
@@ -106,6 +111,9 @@ class Settings(context: Context) {
     companion object {
         const val BUILT_IN = "builtin"
 
+        fun defaultMicGain(): Float =
+            if (Build.MODEL.equals("MeePet", ignoreCase = true) || Build.DEVICE.equals("MeePet", ignoreCase = true)) 12f else 1f
+
         fun defaultDisplayName(): String = when (Build.DEVICE.lowercase()) {
             "ohana", "alohaplus" -> "Portal+"
             "aloha" -> "Portal"
@@ -114,6 +122,7 @@ class Settings(context: Context) {
             "atlas" -> "Portal Mini"
             "terry" -> "Portal Go"
             "ripley" -> "Portal TV"
+            "meepet" -> "MeePet"
             else -> "Portal"
         }
     }

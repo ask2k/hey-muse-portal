@@ -10,6 +10,9 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.util.Log
 import kotlin.concurrent.thread
+import kotlin.math.abs
+import kotlin.math.log10
+import kotlin.math.sqrt
 
 /**
  * The microphone, 16 kHz 16-bit mono in 20 ms reads, on a thread of its own. Every read goes to
@@ -25,6 +28,7 @@ import kotlin.concurrent.thread
 class Mic(
     private val context: Context,
     private val voiceProcessing: () -> Boolean,
+    private val gain: () -> Float = { 1f },
     private val onState: (State) -> Unit,
     private val onAudio: (ByteArray, Int) -> Unit,
 ) {
@@ -100,6 +104,9 @@ class Mic(
     private fun read(rec: AudioRecord, me: Thread) {
         val buf = ByteArray(CHUNK)
         var zeros = 0
+        var lastLogAt = 0L
+        var peakRawDb = -100f
+        var peakOutDb = -100f
         set(State.LISTENING)
         while (running === me) {
             val n = rec.read(buf, 0, buf.size)
@@ -114,6 +121,23 @@ class Mic(
             } else {
                 zeros = 0
                 set(State.LISTENING)
+            }
+            val g = gain()
+            val rawDb = rmsDb(buf, n)
+            if (rawDb > peakRawDb) peakRawDb = rawDb
+            if (g > 1.01f) {
+                applyGain(buf, n, g)
+            }
+            val outDb = if (g > 1.01f) rmsDb(buf, n) else rawDb
+            if (outDb > peakOutDb) peakOutDb = outDb
+            val now = System.currentTimeMillis()
+            if (now - lastLogAt >= 2000L) {
+                if (peakOutDb > -38f) {
+                    Log.i(TAG, "mic peak raw=%.1fdB out=%.1fdB (gain=%.0fx)".format(peakRawDb, peakOutDb, g))
+                }
+                peakRawDb = -100f
+                peakOutDb = -100f
+                lastLogAt = now
             }
             onAudio(buf, n)
         }
@@ -167,6 +191,42 @@ class Mic(
         fun allZero(buf: ByteArray, n: Int): Boolean {
             for (i in 0 until n) if (buf[i].toInt() != 0) return false
             return true
+        }
+
+        fun rmsDb(buf: ByteArray, n: Int): Float {
+            val count = n / 2
+            if (count <= 0) return -100f
+            var sum = 0.0
+            for (i in 0 until count) {
+                val lo = buf[2 * i].toInt() and 0xFF
+                val hi = buf[2 * i + 1].toInt()
+                val sample = ((hi shl 8) or lo).toShort().toDouble() / 32768.0
+                sum += sample * sample
+            }
+            val rms = sqrt(sum / count)
+            return if (rms <= 1e-5) -100f else (20.0 * log10(rms)).toFloat()
+        }
+
+        /** Amplifies 16-bit little-endian mono PCM in-place with a soft limiter above 80% full scale. */
+        fun applyGain(buf: ByteArray, n: Int, gain: Float) {
+            val knee = 0.8f * 32767f
+            val headroom = 32767f - knee
+            val count = n / 2
+            for (i in 0 until count) {
+                val lo = buf[2 * i].toInt() and 0xFF
+                val hi = buf[2 * i + 1].toInt()
+                val sample = ((hi shl 8) or lo).toShort().toFloat()
+                var v = sample * gain
+                val a = abs(v)
+                if (a > knee) {
+                    val over = a - knee
+                    val limited = knee + headroom * over / (over + headroom)
+                    v = if (v < 0f) -limited else limited
+                }
+                val s = v.toInt().coerceIn(-32768, 32767)
+                buf[2 * i] = (s and 0xFF).toByte()
+                buf[2 * i + 1] = ((s shr 8) and 0xFF).toByte()
+            }
         }
     }
 }
