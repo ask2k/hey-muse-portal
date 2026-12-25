@@ -285,6 +285,7 @@ private fun LinkCard(title: String, detail: String?, onClick: () -> Unit, modifi
 
 // ---- The first page ----
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MainPage(state: UiState, settings: Settings, two: Boolean, changed: (Boolean) -> Unit, onKeepScreenOn: () -> Unit,
                      openAdvanced: () -> Unit, openAbout: () -> Unit) {
@@ -327,18 +328,48 @@ private fun MainPage(state: UiState, settings: Settings, two: Boolean, changed: 
         },
         right = {
             SectionTitle("Listening")
-            val levels = listOf(0.3f, 0.5f, 0.7f)
+            val levels = listOf(0.5f, 0.75f, 0.9f, 1.0f)
             val level = levels.indices.minBy { kotlin.math.abs(levels[it] - settings.sensitivity) }
             Card(listOf(
                 { ToggleRow("“Hey Muse”", "Wake word, heard on this Portal", settings.wakeWord) { settings.wakeWord = it; changed(false) } },
                 {
-                    ChoiceBlock("How easily it wakes") {
-                        Segmented(listOf("Less", "Normal", "More"), level) { i -> settings.sensitivity = levels[i]; changed(false) }
+                    ChoiceBlock("How easily it wakes", "MeePet recommends Max (1.0)") {
+                        Segmented(listOf("Normal", "More", "High", "Max"), level) { i -> settings.sensitivity = levels[i]; changed(false) }
                     }
                 },
             ))
-            SectionTitle("Screen", top = true)
+            SectionTitle("Screen & Dashboard", top = true)
             Card(listOf(
+                {
+                    ToggleRow("Dashboard mode", "Always show clock, weather, news & schedule", settings.dashboardMode) {
+                        settings.dashboardMode = it; changed(false); onKeepScreenOn()
+                    }
+                },
+                {
+                    ChoiceBlock("Weather & season effect", "Auto matches live weather & season") {
+                        val modes = listOf(
+                            "auto" to "自動",
+                            "rain" to "☂ 雨",
+                            "snow" to "❄ 雪",
+                            "wind" to "💨 からっ風",
+                            "sakura" to "🌸 桜",
+                            "leaves" to "🍁 紅葉",
+                            "off" to "OFF",
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(u.d(8)), verticalArrangement = Arrangement.spacedBy(u.d(8))) {
+                            modes.forEach { (key, label) ->
+                                val on = settings.weatherEffectMode == key
+                                Box(
+                                    Modifier.height(u.d(42)).clip(RoundedCornerShape(50))
+                                        .background(if (on) Accent else Color.White.copy(alpha = 0.08f))
+                                        .clickable { settings.weatherEffectMode = key; changed(false) }
+                                        .padding(horizontal = u.d(14)),
+                                    contentAlignment = Alignment.Center,
+                                ) { Text(label, color = if (on) Color(0xFF1A1330) else Ink, fontSize = u.t(16), fontWeight = FontWeight.Medium) }
+                            }
+                        }
+                    }
+                },
                 {
                     ToggleRow("Show my Muse", null, settings.myMuse) {
                         settings.myMuse = it; changed(false)
@@ -465,16 +496,32 @@ private fun AdvancedPage(state: UiState, settings: Settings, two: Boolean, canOv
                 } else null,
                 { ToggleRow("Portal voice processing", "Echo and noise cancelling", settings.voiceProcessing) { settings.voiceProcessing = it; changed(true) } },
                 {
-                    val gains = listOf(1f, 4f, 8f, 12f, 16f)
+                    val gains = listOf(1f, 2f, 4f, 8f)
                     val selectedGain = gains.indices.minBy { kotlin.math.abs(gains[it] - settings.micGain) }
-                    ChoiceBlock("Mic gain", "Boost quiet microphones (e.g. MeePet) for wake word") {
-                        Segmented(listOf("1x", "4x", "8x", "12x", "16x"), selectedGain) { i ->
+                    ChoiceBlock("Mic gain", "Usually 1x on MeePet") {
+                        Segmented(listOf("1x", "2x", "4x", "8x"), selectedGain) { i ->
                             settings.micGain = gains[i]
                             changed(false)
                         }
                     }
                 },
                 { ToggleRow("Muse’s own voice", "For one-question answers", settings.museVoice) { settings.museVoice = it; changed(false) } },
+            ))
+            SectionTitle("Dashboard", top = true)
+            Card(listOf(
+                { Field("Location label", settings.weatherLocation) { settings.weatherLocation = it; changed(false); DashboardStore.refreshWeather() } },
+                { Field("Latitude", settings.weatherLat) { settings.weatherLat = it; changed(false); DashboardStore.refreshWeather() } },
+                { Field("Longitude", settings.weatherLon) { settings.weatherLon = it; changed(false); DashboardStore.refreshWeather() } },
+                { Field("Muse schedule file", settings.schedulePath, placeholder = "dashboard/today.md") { settings.schedulePath = it; changed(false); DashboardStore.refreshSchedule() } },
+                {
+                    Row("Refresh dashboard data", "Weather, Yahoo! News & Muse schedule") {
+                        SmallButton("Refresh") {
+                            DashboardStore.refreshWeather()
+                            DashboardStore.refreshNews()
+                            DashboardStore.refreshSchedule()
+                        }
+                    }
+                },
             ))
             Column(Modifier.fillMaxWidth().padding(top = u.d(10)).clip(RoundedCornerShape(u.d(24))).background(Glass).padding(u.d(24)),
                 verticalArrangement = Arrangement.spacedBy(u.d(6))) {

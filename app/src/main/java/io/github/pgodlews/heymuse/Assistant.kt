@@ -195,6 +195,13 @@ object Assistant {
 
         earsWanted = settings.sensitivity
         mic = Mic(context, { settings.voiceProcessing }, { settings.micGain }, ::micState, ::onAudio).also { it.start() }
+        DashboardStore.start(context)
+    }
+
+    /** Reads a small UTF-8 file from Muse's workspace (off the main thread). */
+    fun readWorkspaceText(path: String): Result<String> {
+        val core = app ?: return Result.failure(IllegalStateException("offline"))
+        return runCatching { core.readWorkspaceFile(path) }
     }
 
     /**
@@ -488,6 +495,7 @@ object Assistant {
             AudioFocus.abandon()
         }
         _state.update { it.copy(phase = Phase.IDLE, level = 0f) }
+        DashboardStore.refreshSchedule(delayMs = 4000L)
     }
 
     /** Says why something cannot be done, and shows it. */
@@ -786,7 +794,11 @@ object Assistant {
         override fun onStatus(status: String) {
             val s = MuseStatus.parse(status)
             main.post {
+                val wasOnline = _state.value.status.online
                 _state.update { it.copy(status = s) }
+                if (s.online && !wasOnline) {
+                    DashboardStore.refreshSchedule(delayMs = 1500L)
+                }
                 // The owner's avatar: fetched once online, and again every few hours.
                 if (s.online && settings.myMuse && System.currentTimeMillis() - avatarSyncedAt > AVATAR_EVERY_MS) {
                     avatarSyncedAt = System.currentTimeMillis()

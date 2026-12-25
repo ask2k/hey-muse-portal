@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
                 onSurfaceVariant = InkMuted,
             )) {
                 val state by Assistant.state.collectAsState()
+                val dashboard by DashboardStore.state.collectAsState()
                 if (showSettings) {
                     BackHandler {
                         showSettings = false
@@ -117,6 +118,8 @@ class MainActivity : ComponentActivity() {
                     }
                     HomeScreen(
                         state = state,
+                        dashboard = dashboard,
+                        settings = Assistant.settings,
                         avatar = avatar,
                         myMuse = myMuse,
                         captions = Assistant.settings.captions,
@@ -161,10 +164,10 @@ class MainActivity : ComponentActivity() {
 
     private fun scheduleAutoDismiss() {
         cancelAutoDismiss()
-        if (showSettings) return
+        if (showSettings || Assistant.settings.dashboardMode) return
         dismissRunnable = Runnable {
             val current = Assistant.state.value
-            if (!showSettings && current.phase == Phase.IDLE && current.ringing == null) {
+            if (!showSettings && !Assistant.settings.dashboardMode && current.phase == Phase.IDLE && current.ringing == null) {
                 Log.i("HeyMuse", "Inactivity timeout (10s) reached; moving to background")
                 moveTaskToBack(true)
             }
@@ -180,8 +183,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyKeepScreenOn() {
-        if (Assistant.settings.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Assistant.settings.keepScreenOn || Assistant.settings.dashboardMode) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     private fun takeExtras(intent: Intent?) {

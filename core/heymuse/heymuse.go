@@ -522,3 +522,24 @@ func (a *App) setAgentName(name string) {
 		a.changed()
 	}
 }
+
+// ReadWorkspaceFile reads a small UTF-8 text file from the paired Muse's workspace (e.g.
+// "dashboard/today.md"). It blocks; call it off the main thread.
+func (a *App) ReadWorkspaceFile(path string) (string, error) {
+	if path == "" {
+		return "", errors.New("empty path")
+	}
+	a.mu.Lock()
+	r := a.client
+	a.mu.Unlock()
+	if r == nil || r.c == nil {
+		return "", muse.ErrOffline
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	b, err := r.c.ReadFile(ctx, path, 64<<10)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}

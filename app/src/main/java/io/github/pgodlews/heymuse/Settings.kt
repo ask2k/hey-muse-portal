@@ -70,7 +70,7 @@ class Settings(context: Context) {
 
     /** 0 to 1; 0.5 is the model's trained cutoff, higher wakes more readily. */
     var sensitivity: Float
-        get() = prefs.getFloat("sensitivity", 0.5f)
+        get() = prefs.getFloat("sensitivity", defaultSensitivity())
         set(v) = prefs.edit().putFloat("sensitivity", v.coerceIn(0f, 1f)).apply()
 
     /**
@@ -81,10 +81,37 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("voice_processing", true)
         set(v) = prefs.edit().putBoolean("voice_processing", v).apply()
 
-    /** Software microphone gain multiplier (1f = off). MeePet defaults to 12x (~+21.6 dB). */
+    /** Software microphone gain multiplier (1f = off). */
     var micGain: Float
         get() = prefs.getFloat("mic_gain", defaultMicGain())
         set(v) = prefs.edit().putFloat("mic_gain", v.coerceIn(1f, 32f)).apply()
+
+    /** Always-on ambient dashboard mode (clock, weather, news, Muse schedule). */
+    var dashboardMode: Boolean
+        get() = prefs.getBoolean("dashboard_mode", true)
+        set(v) = prefs.edit().putBoolean("dashboard_mode", v).apply()
+
+    var weatherLocation: String
+        get() = prefs.getString("weather_location", "静岡県駿東郡清水町") ?: "静岡県駿東郡清水町"
+        set(v) = prefs.edit().putString("weather_location", v.trim().ifEmpty { "静岡県駿東郡清水町" }).apply()
+
+    var weatherLat: String
+        get() = prefs.getString("weather_lat", "35.0990") ?: "35.0990"
+        set(v) = prefs.edit().putString("weather_lat", v.trim()).apply()
+
+    var weatherLon: String
+        get() = prefs.getString("weather_lon", "138.9027") ?: "138.9027"
+        set(v) = prefs.edit().putString("weather_lon", v.trim()).apply()
+
+    /** Workspace file path on Muse for today's schedule & reminders. */
+    var schedulePath: String
+        get() = prefs.getString("schedule_path", "dashboard/today.md") ?: "dashboard/today.md"
+        set(v) = prefs.edit().putString("schedule_path", v.trim()).apply()
+
+    /** auto, clear, rain, snow, wind, sakura, leaves, off */
+    var weatherEffectMode: String
+        get() = prefs.getString("weather_effect_mode", "auto") ?: "auto"
+        set(v) = prefs.edit().putString("weather_effect_mode", v).apply()
 
     var startOnBoot: Boolean
         get() = prefs.getBoolean("start_on_boot", true)
@@ -111,8 +138,12 @@ class Settings(context: Context) {
     companion object {
         const val BUILT_IN = "builtin"
 
-        fun defaultMicGain(): Float =
-            if (Build.MODEL.equals("MeePet", ignoreCase = true) || Build.DEVICE.equals("MeePet", ignoreCase = true)) 12f else 1f
+        fun isMeePet(): Boolean =
+            Build.MODEL.equals("MeePet", ignoreCase = true) || Build.DEVICE.equals("MeePet", ignoreCase = true)
+
+        fun defaultMicGain(): Float = 1f
+
+        fun defaultSensitivity(): Float = if (isMeePet()) 1.0f else 0.5f
 
         fun defaultDisplayName(): String = when (Build.DEVICE.lowercase()) {
             "ohana", "alohaplus" -> "Portal+"

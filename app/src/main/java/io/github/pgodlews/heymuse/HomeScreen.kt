@@ -1,5 +1,6 @@
 package io.github.pgodlews.heymuse
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -7,8 +8,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,13 +71,12 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
  * Sizes for this screen. Everything is drawn for a Portal+ (720 dp on its short side) and scaled
- * by the screen's short side, so a Portal Go, Portal, Mini or TV gets the same proportions.
- * [wide] screens (3:2, 16:10, 16:9 landscape) put Muse beside the words; narrow or portrait ones
- * stack them.
+ * by the screen's short side, so a Portal Go, Portal, Mini or MeePet gets balanced proportions.
  */
 class Dims(val k: Float, val wide: Boolean) {
     fun d(v: Int): Dp = (v * k).dp
@@ -79,69 +85,414 @@ class Dims(val k: Float, val wide: Boolean) {
 
 val LocalDims = staticCompositionLocalOf { Dims(1f, true) }
 
-/** Works out [Dims] from the space a screen has. */
 fun dimsFor(width: Dp, height: Dp): Dims {
     val short = minOf(width, height).value
-    return Dims((short / 720f).coerceIn(0.72f, 1.3f), width.value / height.value >= 1.4f)
+    return Dims((short / 720f).coerceIn(0.72f, 1.3f), width.value / height.value >= 1.35f)
 }
 
 @Composable
-fun HomeScreen(state: UiState, avatar: Avatar?, myMuse: MyMuseAssets?, captions: Boolean, wakeWord: Boolean, onSettings: () -> Unit) {
+fun HomeScreen(
+    state: UiState,
+    dashboard: DashboardState,
+    settings: Settings,
+    avatar: Avatar?,
+    myMuse: MyMuseAssets?,
+    captions: Boolean,
+    wakeWord: Boolean,
+    onSettings: () -> Unit,
+) {
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(5_000)
+        }
+    }
+
     val talking = state.inCall || state.phase == Phase.SPEAKING ||
         (state.phase == Phase.THINKING && state.heard.isNotEmpty())
-    val background = if (state.inCall) listOf(Color(0xFF1E2E3A), Night) else listOf(Color(0xFF221B42), Night)
+    val showDashboard = !talking && settings.dashboardMode
+    val activeEffect = resolveAmbientEffect(settings.weatherEffectMode, dashboard.weather, nowMs)
+    val background = ambientBackgroundColors(activeEffect, state.inCall)
+
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(Brush.radialGradient(background, radius = 1600f))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { Assistant.tap() }
+            .let { mod ->
+                if (showDashboard) mod
+                else mod.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { Assistant.tap() }
+            }
     ) {
+        WeatherEffectOverlay(activeEffect)
+
         val dims = dimsFor(maxWidth, maxHeight)
         val areaH = maxHeight
         val areaW = maxWidth
         CompositionLocalProvider(LocalDims provides dims) {
             val u = dims
-            Column(Modifier.fillMaxSize().padding(horizontal = u.d(48), vertical = u.d(32))) {
-                TopBar(state, onSettings)
+            Column(Modifier.fillMaxSize().padding(horizontal = u.d(36), vertical = u.d(22))) {
+                TopBar(state, dashboard, showDashboard, activeEffect, onSettings)
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    if (talking && dims.wide) {
-                        // Muse on the left, the conversation on the right.
-                        val face = minOf(areaH * 0.58f, areaW * 0.36f)
-                        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(u.d(40))) {
-                            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    when {
+                        talking && dims.wide -> {
+                            val face = minOf(areaH * 0.58f, areaW * 0.36f)
+                            Row(
+                                Modifier.fillMaxSize(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(u.d(40)),
+                            ) {
+                                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                                    Face(state, avatar, myMuse, face)
+                                }
+                                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+                                    Words(state, captions, center = false)
+                                }
+                            }
+                        }
+                        talking -> {
+                            val face = minOf(areaH * 0.36f, areaW * 0.62f)
+                            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Spacer(Modifier.height(u.d(12)))
                                 Face(state, avatar, myMuse, face)
-                            }
-                            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
-                                Words(state, captions, center = false)
-                            }
-                        }
-                    } else if (talking) {
-                        val face = minOf(areaH * 0.36f, areaW * 0.62f)
-                        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Spacer(Modifier.height(u.d(12)))
-                            Face(state, avatar, myMuse, face)
-                            Box(Modifier.fillMaxWidth().weight(1f).padding(top = u.d(16)), contentAlignment = Alignment.Center) {
-                                Words(state, captions, center = true)
+                                Box(Modifier.fillMaxWidth().weight(1f).padding(top = u.d(16)), contentAlignment = Alignment.Center) {
+                                    Words(state, captions, center = true)
+                                }
                             }
                         }
-                    } else {
-                        // Waiting: Muse in the middle, its name and one line on what to do.
-                        val face = minOf(areaH * 0.46f, areaW * 0.62f)
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(u.d(20))) {
-                            Face(state, avatar, myMuse, face)
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(u.d(6))) {
-                                Text(museName(state), color = Ink, fontSize = u.t(34), fontWeight = FontWeight.SemiBold)
-                                Text(idleHint(state, wakeWord), color = InkSoft, fontSize = u.t(22), textAlign = TextAlign.Center)
+                        showDashboard -> {
+                            DashboardContent(
+                                state = state,
+                                dashboard = dashboard,
+                                nowMs = nowMs,
+                                avatar = avatar,
+                                myMuse = myMuse,
+                                wakeWord = wakeWord,
+                                areaH = areaH,
+                                areaW = areaW,
+                            )
+                        }
+                        else -> {
+                            val face = minOf(areaH * 0.46f, areaW * 0.62f)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(u.d(20))) {
+                                Face(state, avatar, myMuse, face)
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(u.d(6))) {
+                                    Text(museName(state), color = Ink, fontSize = u.t(34), fontWeight = FontWeight.SemiBold)
+                                    Text(idleHint(state, wakeWord), color = InkSoft, fontSize = u.t(22), textAlign = TextAlign.Center)
+                                }
                             }
                         }
                     }
                 }
-                BottomBar(state)
+                if (showDashboard) {
+                    NewsTickerBar(dashboard.news, state)
+                } else {
+                    BottomBar(state)
+                }
             }
             state.ringing?.let { Ringing(it) }
         }
     }
+}
+
+@Composable
+private fun DashboardContent(
+    state: UiState,
+    dashboard: DashboardState,
+    nowMs: Long,
+    avatar: Avatar?,
+    myMuse: MyMuseAssets?,
+    wakeWord: Boolean,
+    areaH: Dp,
+    areaW: Dp,
+) {
+    val u = LocalDims.current
+    val faceSize = minOf(areaH * 0.42f, areaW * 0.27f)
+    Row(
+        Modifier.fillMaxSize().padding(vertical = u.d(10)),
+        horizontalArrangement = Arrangement.spacedBy(u.d(24)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Left column: Muse character + tap to talk
+        Column(
+            Modifier
+                .weight(0.37f)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(u.d(28)))
+                .background(Color(0x280D0B18))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(u.d(28)))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { Assistant.tap() }
+                .padding(u.d(18)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Face(state, avatar, myMuse, faceSize)
+            Spacer(Modifier.height(u.d(16)))
+            Text(museName(state), color = Ink, fontSize = u.t(30), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(u.d(4)))
+            Text(
+                idleHintJa(state, wakeWord),
+                color = InkSoft,
+                fontSize = u.t(17),
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        // Right column: Clock + Weather + Muse schedule/reminders
+        Column(
+            Modifier.weight(0.63f).fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(u.d(14)),
+        ) {
+            // Top row: Clock & Date + Weather side-by-side
+            Row(
+                Modifier.fillMaxWidth().weight(0.46f),
+                horizontalArrangement = Arrangement.spacedBy(u.d(14)),
+            ) {
+                DashCard(Modifier.weight(1.05f).fillMaxHeight()) {
+                    JapaneseClockCard(nowMs)
+                }
+                DashCard(
+                    Modifier.weight(1.0f).fillMaxHeight()
+                        .clickable { DashboardStore.refreshWeather() }
+                ) {
+                    WeatherCard(dashboard.weather, dashboard.weatherError)
+                }
+            }
+            // Bottom card: Muse schedule / reminders + alarms
+            DashCard(
+                Modifier.fillMaxWidth().weight(0.54f)
+                    .clickable { DashboardStore.refreshSchedule() }
+            ) {
+                ScheduleCard(dashboard.schedule, state)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val u = LocalDims.current
+    Box(
+        modifier
+            .clip(RoundedCornerShape(u.d(24)))
+            .background(Color(0x5211101E))
+            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(u.d(24)))
+            .padding(horizontal = u.d(20), vertical = u.d(16)),
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun JapaneseClockCard(nowMs: Long) {
+    val u = LocalDims.current
+    val timeStr = remember(nowMs / 1000) { SimpleDateFormat("HH:mm", Locale.JAPAN).format(Date(nowMs)) }
+    val dateStr = remember(nowMs / 60_000) { SimpleDateFormat("yyyy年M月d日(E)", Locale.JAPAN).format(Date(nowMs)) }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+        Text(
+            timeStr,
+            color = Ink,
+            fontSize = u.t(68),
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = u.t(70),
+            maxLines = 1,
+        )
+        Spacer(Modifier.height(u.d(4)))
+        Text(
+            dateStr,
+            color = InkSoft,
+            fontSize = u.t(21),
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun WeatherCard(weather: WeatherInfo?, error: String) {
+    val u = LocalDims.current
+    if (weather == null) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+            Text(if (error.isNotEmpty()) error else "天気を取得中…", color = InkSoft, fontSize = u.t(20))
+        }
+        return
+    }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(weather.location, color = Accent, fontSize = u.t(16), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("風 ${weather.windKmh.roundToInt()}km/h", color = InkMuted, fontSize = u.t(15), maxLines = 1)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(u.d(10))) {
+            Text(weather.icon, fontSize = u.t(40))
+            Column {
+                Text("${weather.tempC.roundToInt()}°C", color = Ink, fontSize = u.t(38), fontWeight = FontWeight.SemiBold, lineHeight = u.t(40))
+                Text(weather.labelJa, color = InkSoft, fontSize = u.t(18), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                "最高 ${weather.maxC.roundToInt()}° / 最低 ${weather.minC.roundToInt()}°",
+                color = InkSoft,
+                fontSize = u.t(16),
+                maxLines = 1,
+            )
+            Text(
+                "☂ ${weather.rainProb}%",
+                color = if (weather.rainProb >= 50) Color(0xFF8CC8FF) else InkSoft,
+                fontSize = u.t(17),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScheduleCard(schedule: ScheduleInfo, state: UiState) {
+    val u = LocalDims.current
+    val activeAlarms = state.alarms.filter { it.on }.sortedBy { it.nextMs }
+    val alarmLines = activeAlarms.map { a ->
+        val t = SimpleDateFormat("HH:mm", Locale.JAPAN).format(Date(a.nextMs))
+        "⏰ $t ${a.label.ifEmpty { "アラーム" }}"
+    }
+    val combined = schedule.items + alarmLines
+
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(u.d(8))) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("今日の予定・Museの記憶", color = Accent, fontSize = u.t(18), fontWeight = FontWeight.SemiBold)
+            if (schedule.updatedAtMs > 0L) {
+                val up = SimpleDateFormat("HH:mm", Locale.JAPAN).format(Date(schedule.updatedAtMs))
+                Text("更新 $up", color = InkMuted, fontSize = u.t(14))
+            }
+        }
+        if (combined.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                Text(
+                    schedule.status.ifEmpty { "「Hey Muse」で予定を伝えるとここに表示されます" },
+                    color = InkMuted,
+                    fontSize = u.t(19),
+                    lineHeight = u.t(26),
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(u.d(6))) {
+                combined.take(5).forEach { line ->
+                    Text(
+                        line,
+                        color = Ink,
+                        fontSize = u.t(20),
+                        lineHeight = u.t(25),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewsTickerBar(news: List<NewsItem>, state: UiState) {
+    val u = LocalDims.current
+    var idx by remember(news) { mutableIntStateOf(0) }
+    LaunchedEffect(news) {
+        if (news.size <= 1) return@LaunchedEffect
+        while (true) {
+            delay(8_000)
+            idx = (idx + 1) % news.size
+        }
+    }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(state.timers.isNotEmpty()) {
+        while (state.timers.isNotEmpty()) {
+            now = System.currentTimeMillis()
+            delay(500)
+        }
+    }
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(u.d(64))
+            .clip(RoundedCornerShape(u.d(20)))
+            .background(Color(0x5211101E))
+            .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(u.d(20)))
+            .clickable(enabled = news.isNotEmpty()) { idx = (idx + 1) % news.size }
+            .padding(horizontal = u.d(18)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(u.d(12)),
+    ) {
+        if (news.isEmpty()) {
+            Text("Yahoo!ニュースを取得中…", color = InkMuted, fontSize = u.t(18))
+        } else {
+            val item = news[idx % news.size]
+            val badgeColor = when (item.category) {
+                "主要" -> Color(0xFFFF6B81)
+                "エンタメ" -> Color(0xFFB98CFF)
+                "スポーツ" -> Color(0xFF4CD4A9)
+                else -> Accent
+            }
+            Surface(shape = RoundedCornerShape(50), color = badgeColor.copy(alpha = 0.22f)) {
+                Text(
+                    item.category,
+                    color = badgeColor,
+                    fontSize = u.t(15),
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = u.d(12), vertical = u.d(4)),
+                )
+            }
+            AnimatedContent(
+                targetState = item,
+                transitionSpec = { fadeIn(tween(350)) togetherWith fadeOut(tween(250)) },
+                modifier = Modifier.weight(1f),
+                label = "newsTicker",
+            ) { current ->
+                Text(
+                    current.title,
+                    color = Ink,
+                    fontSize = u.t(20),
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text("${(idx % news.size) + 1}/${news.size}", color = InkMuted, fontSize = u.t(14))
+        }
+        state.timers.take(1).forEach { t ->
+            Spacer(Modifier.width(u.d(6)))
+            Pill("${t.label.ifEmpty { "タイマー" }} ${countdown(t.endMs - now)}", Good, Good.copy(alpha = 0.16f))
+        }
+    }
+}
+
+@Composable
+private fun BatteryPill(battery: BatteryInfo) {
+    if (battery.percent < 0) return
+    val text = if (battery.charging) "⚡ ${battery.percent}% 充電中" else "🔋 ${battery.percent}% 放電中"
+    val color = when {
+        battery.charging -> Good
+        battery.percent <= 20 -> Hangup
+        else -> Ink
+    }
+    val fill = when {
+        battery.charging -> Good.copy(alpha = 0.14f)
+        battery.percent <= 20 -> Hangup.copy(alpha = 0.16f)
+        else -> Glass
+    }
+    Pill(text, color, fill)
+}
+
+private fun effectBadge(effect: AmbientEffect): String? = when (effect) {
+    AmbientEffect.RAIN -> "☂ 雨"
+    AmbientEffect.STORM -> "⛈ 雷雨"
+    AmbientEffect.SNOW -> "❄ 雪"
+    AmbientEffect.KARAKKAZE -> "💨 からっ風"
+    AmbientEffect.SAKURA -> "🌸 春風"
+    AmbientEffect.LEAVES -> "🍁 秋風"
+    else -> null
 }
 
 private fun museName(state: UiState) = state.status.agentName.ifEmpty { "Muse" }
@@ -152,11 +503,19 @@ private fun idleHint(state: UiState, wakeWord: Boolean): String = when (state.ph
     else -> if (wakeWord && state.wakeReady) "Say “Hey Muse”, or tap to talk" else "Tap to talk"
 }
 
+private fun idleHintJa(state: UiState, wakeWord: Boolean): String = when (state.phase) {
+    Phase.LISTENING -> "聞いています…"
+    Phase.THINKING -> "考えています…"
+    else -> if (wakeWord && state.wakeReady) "「Hey Muse」またはタップで会話" else "タップして会話"
+}
+
 @Composable
 private fun Face(state: UiState, avatar: Avatar?, myMuse: MyMuseAssets?, size: Dp) {
     when {
-        myMuse != null -> MyMuse(myMuse, state.phase, state.level, state.inCall, Modifier.size(size),
-            videoCall = state.videoCall, videoWidth = state.videoWidth, videoHeight = state.videoHeight)
+        myMuse != null -> MyMuse(
+            myMuse, state.phase, state.level, state.inCall, Modifier.size(size),
+            videoCall = state.videoCall, videoWidth = state.videoWidth, videoHeight = state.videoHeight,
+        )
         avatar != null -> {
             val name = when (state.phase) {
                 Phase.LISTENING -> Avatar.LISTENING
@@ -170,28 +529,47 @@ private fun Face(state: UiState, avatar: Avatar?, myMuse: MyMuseAssets?, size: D
     }
 }
 
-/** What was heard, small, and Muse's words, large. Their box never changes the layout around it. */
 @Composable
 private fun Words(state: UiState, captions: Boolean, center: Boolean) {
     val u = LocalDims.current
     val align = if (center) TextAlign.Center else TextAlign.Start
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (center) Alignment.CenterHorizontally else Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(u.d(16))) {
+    Column(
+        Modifier.fillMaxWidth(),
+        horizontalAlignment = if (center) Alignment.CenterHorizontally else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(u.d(16)),
+    ) {
         if (captions && state.heard.isNotEmpty()) {
-            Text("You: “${state.heard}”", color = InkSoft, fontSize = u.t(20), lineHeight = u.t(28), textAlign = align,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                "You: “${state.heard}”",
+                color = InkSoft,
+                fontSize = u.t(20),
+                lineHeight = u.t(28),
+                textAlign = align,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         val answer = state.answer
         when {
             answer.isNotEmpty() && (captions || state.answerIsProblem) -> {
                 val long = answer.length > 200
-                Text(answer, color = if (state.answerIsProblem) Warning else Ink,
-                    fontSize = if (long) u.t(24) else u.t(30), lineHeight = if (long) u.t(33) else u.t(40),
-                    fontWeight = FontWeight.Medium, textAlign = align, maxLines = if (u.wide) 8 else 6, overflow = TextOverflow.Ellipsis)
+                Text(
+                    answer,
+                    color = if (state.answerIsProblem) Warning else Ink,
+                    fontSize = if (long) u.t(24) else u.t(30),
+                    lineHeight = if (long) u.t(33) else u.t(40),
+                    fontWeight = FontWeight.Medium,
+                    textAlign = align,
+                    maxLines = if (u.wide) 8 else 6,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             state.inCall && state.videoCall -> Text(
                 if (state.phase == Phase.SPEAKING) "${museName(state)} is talking" else "${museName(state)} is listening",
-                color = InkSoft, fontSize = u.t(24), textAlign = align)
+                color = InkSoft,
+                fontSize = u.t(24),
+                textAlign = align,
+            )
             state.phase == Phase.THINKING -> Text("Thinking…", color = Accent, fontSize = u.t(26), textAlign = align)
             state.inCall -> Text("Listening…", color = Accent, fontSize = u.t(26), textAlign = align)
         }
@@ -199,17 +577,37 @@ private fun Words(state: UiState, captions: Boolean, center: Boolean) {
 }
 
 @Composable
-private fun TopBar(state: UiState, onSettings: () -> Unit) {
+private fun TopBar(
+    state: UiState,
+    dashboard: DashboardState,
+    showDashboard: Boolean,
+    activeEffect: AmbientEffect,
+    onSettings: () -> Unit,
+) {
     val u = LocalDims.current
-    Row(Modifier.fillMaxWidth().height(u.d(80)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(u.d(14))) {
-        if (state.inCall) CallPill(state) else Clock()
+    Row(
+        Modifier.fillMaxWidth().height(u.d(64)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(u.d(12)),
+    ) {
+        when {
+            state.inCall -> CallPill(state)
+            showDashboard -> {
+                StatusPill(state)
+                effectBadge(activeEffect)?.let { Pill(it, InkSoft, Glass) }
+            }
+            else -> Clock()
+        }
         Spacer(Modifier.weight(1f))
-        // A problem with the microphone shows here, in a pill of its own: nothing else moves.
         micWarningShort(state)?.let { Pill(it, Warning, Warning.copy(alpha = 0.14f)) }
-        if (!state.inCall) StatusPill(state)
-        IconButton(onClick = onSettings, modifier = Modifier.size(u.d(56)),
-            colors = IconButtonDefaults.iconButtonColors(containerColor = Glass, contentColor = Ink)) {
-            Icon(Icons.Filled.Settings, contentDescription = "Settings", modifier = Modifier.size(u.d(28)))
+        BatteryPill(dashboard.battery)
+        if (!state.inCall && !showDashboard) StatusPill(state)
+        IconButton(
+            onClick = onSettings,
+            modifier = Modifier.size(u.d(52)),
+            colors = IconButtonDefaults.iconButtonColors(containerColor = Glass, contentColor = Ink),
+        ) {
+            Icon(Icons.Filled.Settings, contentDescription = "Settings", modifier = Modifier.size(u.d(26)))
         }
     }
 }
@@ -225,8 +623,13 @@ private fun Clock() {
         }
     }
     Column {
-        Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(now)), color = Ink, fontSize = u.t(44),
-            fontWeight = FontWeight.Medium, lineHeight = u.t(46))
+        Text(
+            DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(now)),
+            color = Ink,
+            fontSize = u.t(44),
+            fontWeight = FontWeight.Medium,
+            lineHeight = u.t(46),
+        )
         Text(SimpleDateFormat("EEEE d MMMM", Locale.getDefault()).format(Date(now)), color = InkSoft, fontSize = u.t(18))
     }
 }
@@ -252,7 +655,6 @@ fun StatusPill(state: UiState) {
     Pill(text, Ink, Glass, dot = color)
 }
 
-/** The status chip some older screens still use. */
 @Composable
 fun StatusChip(state: UiState) = StatusPill(state)
 
@@ -260,12 +662,12 @@ fun StatusChip(state: UiState) = StatusPill(state)
 fun Pill(text: String, ink: Color, fill: Color, dot: Color? = null) {
     val u = LocalDims.current
     Surface(shape = RoundedCornerShape(50), color = fill) {
-        Row(Modifier.height(u.d(44)).padding(horizontal = u.d(18)), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.height(u.d(42)).padding(horizontal = u.d(16)), verticalAlignment = Alignment.CenterVertically) {
             if (dot != null) {
                 Box(Modifier.size(u.d(10)).clip(CircleShape).background(dot))
-                Spacer(Modifier.size(u.d(10)))
+                Spacer(Modifier.size(u.d(8)))
             }
-            Text(text, color = ink, fontSize = u.t(18), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text, color = ink, fontSize = u.t(17), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -291,9 +693,11 @@ private fun BottomBar(state: UiState) {
             delay(250)
         }
     }
-    // Always the same height, whatever it holds.
-    Row(Modifier.fillMaxWidth().height(u.d(76)), horizontalArrangement = Arrangement.spacedBy(u.d(14), Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().height(u.d(76)),
+        horizontalArrangement = Arrangement.spacedBy(u.d(14), Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         when {
             state.inCall -> {
                 if (!state.videoCall && state.phase == Phase.SPEAKING) {
@@ -315,13 +719,16 @@ private fun BottomBar(state: UiState) {
 @Composable
 private fun BigButton(text: String, fill: Color, ink: Color, onClick: () -> Unit) {
     val u = LocalDims.current
-    Button(onClick = onClick, colors = ButtonDefaults.buttonColors(containerColor = fill, contentColor = ink),
-        shape = RoundedCornerShape(50), modifier = Modifier.height(u.d(68)).widthIn(min = u.d(180))) {
+    Button(
+        onClick = onClick,
+        colors = ButtonDefaults.buttonColors(containerColor = fill, contentColor = ink),
+        shape = RoundedCornerShape(50),
+        modifier = Modifier.height(u.d(68)).widthIn(min = u.d(180)),
+    ) {
         Text(text, fontSize = u.t(22), fontWeight = FontWeight.SemiBold)
     }
 }
 
-/** The microphone's problem in a few words, for the pill at the top. */
 fun micWarningShort(state: UiState): String? = when (state.mic) {
     Mic.State.NO_PERMISSION -> "Microphone not allowed"
     Mic.State.SILENCED -> "Mic muted? Check the privacy switch"
@@ -344,7 +751,6 @@ fun countdown(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
 }
 
-/** Muse's stand-in face when there is no character: a ring of light that breathes, listens and talks. */
 @Composable
 private fun Orb(phase: Phase, level: Float, modifier: Modifier) {
     val loop = rememberInfiniteTransition(label = "orb")
