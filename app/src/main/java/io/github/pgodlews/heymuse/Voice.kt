@@ -49,6 +49,36 @@ class Voice(private val context: Context, private val settings: Settings) {
         }
     }
 
+    /** Plays a bundled 16-bit mono PCM resource (e.g. Japanese Haruka offline prompt). */
+    fun sayRawPcm(resId: Int, rate: Int = 16000, level: (Float) -> Unit = {}, done: (Boolean) -> Unit) {
+        val u = Utterance()
+        synchronized(lock) {
+            current?.let { stopLocked(it) }
+            current = u
+        }
+        thread(name = "voice-raw") {
+            var finished = false
+            try {
+                val pcm = context.resources.openRawResource(resId).use { it.readBytes() }
+                finished = play(u, rate, level) { write ->
+                    val chunk = rate / 50 * 2 // 20 ms
+                    var off = 0
+                    while (off < pcm.size && !u.stopped) {
+                        val len = minOf(chunk, pcm.size - off)
+                        val slice = pcm.copyOfRange(off, off + len)
+                        if (!write(slice, len)) break
+                        off += len
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "raw voice failed", e)
+            } finally {
+                synchronized(lock) { if (current === u) current = null }
+            }
+            done(finished && !u.stopped)
+        }
+    }
+
     /** Cuts off what is being said. */
     fun stop() {
         synchronized(lock) {

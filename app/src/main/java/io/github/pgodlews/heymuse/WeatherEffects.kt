@@ -52,18 +52,18 @@ fun resolveAmbientEffect(mode: String, weather: WeatherInfo?, nowMs: Long): Ambi
     val isNight = hour >= 18 || hour < 5
 
     val code = weather?.weatherCode ?: -1
-    val wind = weather?.windKmh ?: 0.0
+    val wind = weather?.windMs ?: 0.0
 
     return when {
         code in listOf(95, 96, 99) -> AmbientEffect.STORM
         code in listOf(71, 73, 75, 77, 85, 86) -> AmbientEffect.SNOW
         code in listOf(51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82) -> AmbientEffect.RAIN
-        wind >= 18.0 -> when (month) {
+        wind >= 5.0 -> when (month) {
             in 3..5 -> AmbientEffect.SAKURA
             in 9..11 -> AmbientEffect.LEAVES
             else -> AmbientEffect.KARAKKAZE
         }
-        month in listOf(12, 1, 2) && wind >= 9.0 -> AmbientEffect.KARAKKAZE
+        month in listOf(12, 1, 2) && wind >= 2.5 -> AmbientEffect.KARAKKAZE
         isNight -> AmbientEffect.CLEAR_NIGHT
         month in 3..5 && code in 0..2 -> AmbientEffect.SAKURA
         month in 9..11 && code in 0..2 -> AmbientEffect.LEAVES

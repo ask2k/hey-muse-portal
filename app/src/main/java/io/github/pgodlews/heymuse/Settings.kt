@@ -108,10 +108,33 @@ class Settings(context: Context) {
         get() = prefs.getString("schedule_path", "dashboard/today.md") ?: "dashboard/today.md"
         set(v) = prefs.edit().putString("schedule_path", v.trim()).apply()
 
+    /** Workspace file path on Muse for token usage JSON. */
+    var usagePath: String
+        get() = prefs.getString("usage_path", "dashboard/usage.json") ?: "dashboard/usage.json"
+        set(v) = prefs.edit().putString("usage_path", v.trim()).apply()
+
     /** auto, clear, rain, snow, wind, sakura, leaves, off */
     var weatherEffectMode: String
         get() = prefs.getString("weather_effect_mode", "auto") ?: "auto"
         set(v) = prefs.edit().putString("weather_effect_mode", v).apply()
+
+    /** Automatic night screen dimming. */
+    var nightDimEnabled: Boolean
+        get() = prefs.getBoolean("night_dim_enabled", true)
+        set(v) = prefs.edit().putBoolean("night_dim_enabled", v).apply()
+
+    var nightDimStartHour: Int
+        get() = prefs.getInt("night_dim_start_hour", 23).coerceIn(0, 23)
+        set(v) = prefs.edit().putInt("night_dim_start_hour", v.coerceIn(0, 23)).apply()
+
+    var nightDimEndHour: Int
+        get() = prefs.getInt("night_dim_end_hour", 6).coerceIn(0, 23)
+        set(v) = prefs.edit().putInt("night_dim_end_hour", v.coerceIn(0, 23)).apply()
+
+    /** 0 = mild, 1 = normal, 2 = deep */
+    var nightDimLevel: Int
+        get() = prefs.getInt("night_dim_level", 1).coerceIn(0, 2)
+        set(v) = prefs.edit().putInt("night_dim_level", v.coerceIn(0, 2)).apply()
 
     var startOnBoot: Boolean
         get() = prefs.getBoolean("start_on_boot", true)

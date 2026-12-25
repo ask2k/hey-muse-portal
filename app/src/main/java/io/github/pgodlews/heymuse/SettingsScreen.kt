@@ -339,7 +339,7 @@ private fun MainPage(state: UiState, settings: Settings, two: Boolean, changed: 
                 },
             ))
             SectionTitle("Screen & Dashboard", top = true)
-            Card(listOf(
+            Card(listOfNotNull(
                 {
                     ToggleRow("Dashboard mode", "Always show clock, weather, news & schedule", settings.dashboardMode) {
                         settings.dashboardMode = it; changed(false); onKeepScreenOn()
@@ -378,6 +378,36 @@ private fun MainPage(state: UiState, settings: Settings, two: Boolean, changed: 
                 },
                 { ToggleRow("Captions", "Write what’s said as well", settings.captions) { settings.captions = it; changed(false) } },
                 { ToggleRow("Keep the screen on", null, settings.keepScreenOn) { settings.keepScreenOn = it; changed(false); onKeepScreenOn() } },
+                {
+                    ToggleRow(
+                        "夜間減光 (Night dim)",
+                        "${settings.nightDimStartHour}:00〜${settings.nightDimEndHour}:00 に自動で暗くする（タップで一時復帰）",
+                        settings.nightDimEnabled,
+                    ) { settings.nightDimEnabled = it; changed(false) }
+                },
+                if (settings.nightDimEnabled) {
+                    {
+                        ChoiceBlock("夜間減光の時間帯") {
+                            val ranges = listOf(22 to 6, 23 to 6, 0 to 6, 0 to 7)
+                            val idx = ranges.indexOfFirst { it.first == settings.nightDimStartHour && it.second == settings.nightDimEndHour }.coerceAtLeast(0)
+                            Segmented(listOf("22-6時", "23-6時", "0-6時", "0-7時"), idx) { i ->
+                                settings.nightDimStartHour = ranges[i].first
+                                settings.nightDimEndHour = ranges[i].second
+                                changed(false)
+                            }
+                        }
+                    }
+                } else null,
+                if (settings.nightDimEnabled) {
+                    {
+                        ChoiceBlock("夜間減光の暗さ") {
+                            Segmented(listOf("控えめ", "標準", "かなり暗く"), settings.nightDimLevel) { i ->
+                                settings.nightDimLevel = i
+                                changed(false)
+                            }
+                        }
+                    }
+                } else null,
             ))
         },
     )
@@ -513,12 +543,14 @@ private fun AdvancedPage(state: UiState, settings: Settings, two: Boolean, canOv
                 { Field("Latitude", settings.weatherLat) { settings.weatherLat = it; changed(false); DashboardStore.refreshWeather() } },
                 { Field("Longitude", settings.weatherLon) { settings.weatherLon = it; changed(false); DashboardStore.refreshWeather() } },
                 { Field("Muse schedule file", settings.schedulePath, placeholder = "dashboard/today.md") { settings.schedulePath = it; changed(false); DashboardStore.refreshSchedule() } },
+                { Field("Muse usage file", settings.usagePath, placeholder = "dashboard/usage.json") { settings.usagePath = it; changed(false); DashboardStore.refreshUsage() } },
                 {
-                    Row("Refresh dashboard data", "Weather, Yahoo! News & Muse schedule") {
+                    Row("Refresh dashboard data", "Weather, Yahoo! News, schedule & usage") {
                         SmallButton("Refresh") {
                             DashboardStore.refreshWeather()
                             DashboardStore.refreshNews()
                             DashboardStore.refreshSchedule()
+                            DashboardStore.refreshUsage()
                         }
                     }
                 },

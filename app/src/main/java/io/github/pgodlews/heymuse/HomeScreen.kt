@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -74,10 +75,6 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/**
- * Sizes for this screen. Everything is drawn for a Portal+ (720 dp on its short side) and scaled
- * by the screen's short side, so a Portal Go, Portal, Mini or MeePet gets balanced proportions.
- */
 class Dims(val k: Float, val wide: Boolean) {
     fun d(v: Int): Dp = (v * k).dp
     fun t(v: Int): TextUnit = (v * k).sp
@@ -95,6 +92,8 @@ fun HomeScreen(
     state: UiState,
     dashboard: DashboardState,
     settings: Settings,
+    nightDimActive: Boolean,
+    nightDimAlpha: Float,
     avatar: Avatar?,
     myMuse: MyMuseAssets?,
     captions: Boolean,
@@ -131,8 +130,8 @@ fun HomeScreen(
         val areaW = maxWidth
         CompositionLocalProvider(LocalDims provides dims) {
             val u = dims
-            Column(Modifier.fillMaxSize().padding(horizontal = u.d(36), vertical = u.d(22))) {
-                TopBar(state, dashboard, showDashboard, activeEffect, onSettings)
+            Column(Modifier.fillMaxSize().padding(horizontal = u.d(28), vertical = u.d(18))) {
+                TopBar(state, dashboard, showDashboard, activeEffect, nightDimActive, onSettings)
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     when {
                         talking && dims.wide -> {
@@ -185,12 +184,17 @@ fun HomeScreen(
                     }
                 }
                 if (showDashboard) {
-                    NewsTickerBar(dashboard.news, state)
+                    ThreeRowNewsCard(dashboard.newsByCategory, state)
                 } else {
                     BottomBar(state)
                 }
             }
             state.ringing?.let { Ringing(it) }
+        }
+
+        // Software dimming veil on top of hardware brightness reduction during night hours.
+        if (nightDimAlpha > 0f) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = nightDimAlpha)))
         }
     }
 }
@@ -207,63 +211,81 @@ private fun DashboardContent(
     areaW: Dp,
 ) {
     val u = LocalDims.current
-    val faceSize = minOf(areaH * 0.42f, areaW * 0.27f)
+    val faceSize = minOf(areaH * 0.30f, areaW * 0.22f)
     Row(
         Modifier.fillMaxSize().padding(vertical = u.d(10)),
-        horizontalArrangement = Arrangement.spacedBy(u.d(24)),
+        horizontalArrangement = Arrangement.spacedBy(u.d(16)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Left column: Muse character + tap to talk
+        // Left column: Muse character (top) + Token usage bar (bottom)
         Column(
-            Modifier
-                .weight(0.37f)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(u.d(28)))
-                .background(Color(0x280D0B18))
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(u.d(28)))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { Assistant.tap() }
-                .padding(u.d(18)),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+            Modifier.weight(0.35f).fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(u.d(12)),
         ) {
-            Face(state, avatar, myMuse, faceSize)
-            Spacer(Modifier.height(u.d(16)))
-            Text(museName(state), color = Ink, fontSize = u.t(30), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(u.d(4)))
-            Text(
-                idleHintJa(state, wakeWord),
-                color = InkSoft,
-                fontSize = u.t(17),
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(0.73f)
+                    .clip(RoundedCornerShape(u.d(26)))
+                    .background(Color(0x360D0B18))
+                    .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(u.d(26)))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { Assistant.tap() }
+                    .padding(u.d(14)),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Face(state, avatar, myMuse, faceSize)
+                Spacer(Modifier.height(u.d(10)))
+                Text(
+                    museName(state),
+                    color = Ink,
+                    fontSize = u.t(26),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(u.d(2)))
+                Text(
+                    idleHintJa(state, wakeWord),
+                    color = InkSoft,
+                    fontSize = u.t(15),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            DashCard(
+                modifier = Modifier.fillMaxWidth().weight(0.27f),
+                onClick = { DashboardStore.refreshUsage() },
+                padH = 16,
+                padV = 10,
+            ) {
+                UsageCard(dashboard.usage)
+            }
         }
 
-        // Right column: Clock + Weather + Muse schedule/reminders
+        // Right column: Date/Time + Weather (top) & 1-week schedule/memory (bottom)
         Column(
-            Modifier.weight(0.63f).fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(u.d(14)),
+            Modifier.weight(0.65f).fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(u.d(12)),
         ) {
-            // Top row: Clock & Date + Weather side-by-side
             Row(
-                Modifier.fillMaxWidth().weight(0.46f),
-                horizontalArrangement = Arrangement.spacedBy(u.d(14)),
+                Modifier.fillMaxWidth().weight(0.43f),
+                horizontalArrangement = Arrangement.spacedBy(u.d(12)),
             ) {
-                DashCard(Modifier.weight(1.05f).fillMaxHeight()) {
+                DashCard(Modifier.weight(1.02f).fillMaxHeight()) {
                     JapaneseClockCard(nowMs)
                 }
                 DashCard(
-                    Modifier.weight(1.0f).fillMaxHeight()
-                        .clickable { DashboardStore.refreshWeather() }
+                    modifier = Modifier.weight(1.0f).fillMaxHeight(),
+                    onClick = { DashboardStore.refreshWeather() },
                 ) {
                     WeatherCard(dashboard.weather, dashboard.weatherError)
                 }
             }
-            // Bottom card: Muse schedule / reminders + alarms
             DashCard(
-                Modifier.fillMaxWidth().weight(0.54f)
-                    .clickable { DashboardStore.refreshSchedule() }
+                modifier = Modifier.fillMaxWidth().weight(0.57f),
+                onClick = { DashboardStore.refreshSchedule() },
             ) {
                 ScheduleCard(dashboard.schedule, state)
             }
@@ -272,16 +294,72 @@ private fun DashboardContent(
 }
 
 @Composable
-private fun DashCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun DashCard(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    padH: Int = 18,
+    padV: Int = 14,
+    content: @Composable () -> Unit,
+) {
     val u = LocalDims.current
+    val shape = RoundedCornerShape(u.d(22))
     Box(
         modifier
-            .clip(RoundedCornerShape(u.d(24)))
+            .clip(shape)
             .background(Color(0x5211101E))
-            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(u.d(24)))
-            .padding(horizontal = u.d(20), vertical = u.d(16)),
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .padding(horizontal = u.d(padH), vertical = u.d(padV)),
     ) {
         content()
+    }
+}
+
+@Composable
+private fun UsageCard(usage: UsageInfo) {
+    val u = LocalDims.current
+    if (usage.usedPercent < 0) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+            Text("トークン利用状況", color = Accent, fontSize = u.t(14), fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(u.d(4)))
+            Text("dashboard/usage.json 待機中", color = InkMuted, fontSize = u.t(14), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        return
+    }
+    val pct = usage.usedPercent.coerceIn(0, 100)
+    val barColor = when {
+        pct >= 90 -> Hangup
+        pct >= 70 -> Warning
+        else -> Color(0xFF3FA4FF)
+    }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(usage.planName, color = Ink, fontSize = u.t(15), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${pct}% 使用済み", color = barColor, fontSize = u.t(15), fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+        // Progress bar
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(u.d(8))
+                .clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = 0.14f))
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(pct / 100f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(50))
+                    .background(barColor)
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            val resetText = if (usage.resetDate.isNotEmpty()) "リセット: ${usage.resetDate}" else "トークン利用状況"
+            Text(resetText, color = InkSoft, fontSize = u.t(13), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (usage.extraRemaining.isNotEmpty()) {
+                Text(usage.extraRemaining, color = InkMuted, fontSize = u.t(12), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 
@@ -294,16 +372,16 @@ private fun JapaneseClockCard(nowMs: Long) {
         Text(
             timeStr,
             color = Ink,
-            fontSize = u.t(68),
+            fontSize = u.t(62),
             fontWeight = FontWeight.SemiBold,
-            lineHeight = u.t(70),
+            lineHeight = u.t(64),
             maxLines = 1,
         )
         Spacer(Modifier.height(u.d(4)))
         Text(
             dateStr,
             color = InkSoft,
-            fontSize = u.t(21),
+            fontSize = u.t(19),
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -316,33 +394,34 @@ private fun WeatherCard(weather: WeatherInfo?, error: String) {
     val u = LocalDims.current
     if (weather == null) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-            Text(if (error.isNotEmpty()) error else "天気を取得中…", color = InkSoft, fontSize = u.t(20))
+            Text(if (error.isNotEmpty()) error else "天気を取得中…", color = InkSoft, fontSize = u.t(18))
         }
         return
     }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(weather.location, color = Accent, fontSize = u.t(16), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("風 ${weather.windKmh.roundToInt()}km/h", color = InkMuted, fontSize = u.t(15), maxLines = 1)
+            Text(weather.location, color = Accent, fontSize = u.t(15), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(u.d(6)))
+            Text(String.format(Locale.US, "風 %.1fm/s", weather.windMs), color = InkMuted, fontSize = u.t(14), maxLines = 1)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(u.d(10))) {
-            Text(weather.icon, fontSize = u.t(40))
+            Text(weather.icon, fontSize = u.t(36))
             Column {
-                Text("${weather.tempC.roundToInt()}°C", color = Ink, fontSize = u.t(38), fontWeight = FontWeight.SemiBold, lineHeight = u.t(40))
-                Text(weather.labelJa, color = InkSoft, fontSize = u.t(18), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${weather.tempC.roundToInt()}°C", color = Ink, fontSize = u.t(34), fontWeight = FontWeight.SemiBold, lineHeight = u.t(36))
+                Text(weather.labelJa, color = InkSoft, fontSize = u.t(16), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
                 "最高 ${weather.maxC.roundToInt()}° / 最低 ${weather.minC.roundToInt()}°",
                 color = InkSoft,
-                fontSize = u.t(16),
+                fontSize = u.t(15),
                 maxLines = 1,
             )
             Text(
                 "☂ ${weather.rainProb}%",
                 color = if (weather.rainProb >= 50) Color(0xFF8CC8FF) else InkSoft,
-                fontSize = u.t(17),
+                fontSize = u.t(16),
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
@@ -360,12 +439,12 @@ private fun ScheduleCard(schedule: ScheduleInfo, state: UiState) {
     }
     val combined = schedule.items + alarmLines
 
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(u.d(8))) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(u.d(6))) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("今日の予定・Museの記憶", color = Accent, fontSize = u.t(18), fontWeight = FontWeight.SemiBold)
+            Text("今後1週間の予定・記憶", color = Accent, fontSize = u.t(17), fontWeight = FontWeight.SemiBold)
             if (schedule.updatedAtMs > 0L) {
                 val up = SimpleDateFormat("HH:mm", Locale.JAPAN).format(Date(schedule.updatedAtMs))
-                Text("更新 $up", color = InkMuted, fontSize = u.t(14))
+                Text("更新 $up", color = InkMuted, fontSize = u.t(13))
             }
         }
         if (combined.isEmpty()) {
@@ -373,18 +452,18 @@ private fun ScheduleCard(schedule: ScheduleInfo, state: UiState) {
                 Text(
                     schedule.status.ifEmpty { "「Hey Muse」で予定を伝えるとここに表示されます" },
                     color = InkMuted,
-                    fontSize = u.t(19),
-                    lineHeight = u.t(26),
+                    fontSize = u.t(18),
+                    lineHeight = u.t(24),
                 )
             }
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(u.d(6))) {
+            Column(verticalArrangement = Arrangement.spacedBy(u.d(5))) {
                 combined.take(5).forEach { line ->
                     Text(
                         line,
                         color = Ink,
-                        fontSize = u.t(20),
-                        lineHeight = u.t(25),
+                        fontSize = u.t(18),
+                        lineHeight = u.t(23),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -395,75 +474,81 @@ private fun ScheduleCard(schedule: ScheduleInfo, state: UiState) {
 }
 
 @Composable
-private fun NewsTickerBar(news: List<NewsItem>, state: UiState) {
+private fun ThreeRowNewsCard(newsByCategory: Map<String, List<NewsItem>>, state: UiState) {
     val u = LocalDims.current
-    var idx by remember(news) { mutableIntStateOf(0) }
-    LaunchedEffect(news) {
-        if (news.size <= 1) return@LaunchedEffect
-        while (true) {
-            delay(8_000)
-            idx = (idx + 1) % news.size
-        }
-    }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(state.timers.isNotEmpty()) {
-        while (state.timers.isNotEmpty()) {
-            now = System.currentTimeMillis()
-            delay(500)
-        }
-    }
+    val shape = RoundedCornerShape(u.d(20))
+    val rows = listOf(
+        Triple("主要", Color(0xFFFF6B81), 8_000L),
+        Triple("エンタメ", Color(0xFFB98CFF), 9_000L),
+        Triple("スポーツ", Color(0xFF4CD4A9), 10_000L),
+    )
 
-    Row(
+    Column(
         Modifier
             .fillMaxWidth()
-            .height(u.d(64))
-            .clip(RoundedCornerShape(u.d(20)))
+            .clip(shape)
             .background(Color(0x5211101E))
-            .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(u.d(20)))
-            .clickable(enabled = news.isNotEmpty()) { idx = (idx + 1) % news.size }
-            .padding(horizontal = u.d(18)),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(u.d(12)),
+            .border(1.dp, Color.White.copy(alpha = 0.09f), shape)
+            .padding(horizontal = u.d(16), vertical = u.d(8)),
     ) {
-        if (news.isEmpty()) {
-            Text("Yahoo!ニュースを取得中…", color = InkMuted, fontSize = u.t(18))
-        } else {
-            val item = news[idx % news.size]
-            val badgeColor = when (item.category) {
-                "主要" -> Color(0xFFFF6B81)
-                "エンタメ" -> Color(0xFFB98CFF)
-                "スポーツ" -> Color(0xFF4CD4A9)
-                else -> Accent
+        rows.forEachIndexed { rowIdx, (category, badgeColor, intervalMs) ->
+            if (rowIdx > 0) {
+                HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
             }
-            Surface(shape = RoundedCornerShape(50), color = badgeColor.copy(alpha = 0.22f)) {
-                Text(
-                    item.category,
-                    color = badgeColor,
-                    fontSize = u.t(15),
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = u.d(12), vertical = u.d(4)),
-                )
+            val items = newsByCategory[category].orEmpty()
+            var idx by remember(items) { mutableIntStateOf(0) }
+            LaunchedEffect(items) {
+                if (items.size <= 1) return@LaunchedEffect
+                while (true) {
+                    delay(intervalMs)
+                    idx = (idx + 1) % items.size
+                }
             }
-            AnimatedContent(
-                targetState = item,
-                transitionSpec = { fadeIn(tween(350)) togetherWith fadeOut(tween(250)) },
-                modifier = Modifier.weight(1f),
-                label = "newsTicker",
-            ) { current ->
-                Text(
-                    current.title,
-                    color = Ink,
-                    fontSize = u.t(20),
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(u.d(36))
+                    .clickable(enabled = items.isNotEmpty()) { idx = (idx + 1) % items.size },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(u.d(10)),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = badgeColor.copy(alpha = 0.22f),
+                    modifier = Modifier.width(u.d(86)),
+                ) {
+                    Text(
+                        category,
+                        color = badgeColor,
+                        fontSize = u.t(13),
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = u.d(8), vertical = u.d(3)),
+                    )
+                }
+                if (items.isEmpty()) {
+                    Text("Yahoo!ニュース（$category）を取得中…", color = InkMuted, fontSize = u.t(16), modifier = Modifier.weight(1f), maxLines = 1)
+                } else {
+                    val item = items[idx % items.size]
+                    AnimatedContent(
+                        targetState = item,
+                        transitionSpec = { fadeIn(tween(320)) togetherWith fadeOut(tween(220)) },
+                        modifier = Modifier.weight(1f),
+                        label = "news_$category",
+                    ) { current ->
+                        Text(
+                            current.title,
+                            color = Ink,
+                            fontSize = u.t(17),
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text("${(idx % items.size) + 1}/${items.size}", color = InkMuted, fontSize = u.t(13))
+                }
             }
-            Text("${(idx % news.size) + 1}/${news.size}", color = InkMuted, fontSize = u.t(14))
-        }
-        state.timers.take(1).forEach { t ->
-            Spacer(Modifier.width(u.d(6)))
-            Pill("${t.label.ifEmpty { "タイマー" }} ${countdown(t.endMs - now)}", Good, Good.copy(alpha = 0.16f))
         }
     }
 }
@@ -582,13 +667,21 @@ private fun TopBar(
     dashboard: DashboardState,
     showDashboard: Boolean,
     activeEffect: AmbientEffect,
+    nightDimActive: Boolean,
     onSettings: () -> Unit,
 ) {
     val u = LocalDims.current
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(state.timers.isNotEmpty()) {
+        while (state.timers.isNotEmpty()) {
+            now = System.currentTimeMillis()
+            delay(500)
+        }
+    }
     Row(
-        Modifier.fillMaxWidth().height(u.d(64)),
+        Modifier.fillMaxWidth().height(u.d(54)),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(u.d(12)),
+        horizontalArrangement = Arrangement.spacedBy(u.d(10)),
     ) {
         when {
             state.inCall -> CallPill(state)
@@ -599,15 +692,19 @@ private fun TopBar(
             else -> Clock()
         }
         Spacer(Modifier.weight(1f))
+        state.timers.take(1).forEach { t ->
+            Pill("⏱ ${t.label.ifEmpty { "タイマー" }} ${countdown(t.endMs - now)}", Good, Good.copy(alpha = 0.16f))
+        }
         micWarningShort(state)?.let { Pill(it, Warning, Warning.copy(alpha = 0.14f)) }
+        if (nightDimActive) Pill("🌙 夜間", InkSoft, Glass)
         BatteryPill(dashboard.battery)
         if (!state.inCall && !showDashboard) StatusPill(state)
         IconButton(
             onClick = onSettings,
-            modifier = Modifier.size(u.d(52)),
+            modifier = Modifier.size(u.d(48)),
             colors = IconButtonDefaults.iconButtonColors(containerColor = Glass, contentColor = Ink),
         ) {
-            Icon(Icons.Filled.Settings, contentDescription = "Settings", modifier = Modifier.size(u.d(26)))
+            Icon(Icons.Filled.Settings, contentDescription = "Settings", modifier = Modifier.size(u.d(24)))
         }
     }
 }
@@ -662,12 +759,12 @@ fun StatusChip(state: UiState) = StatusPill(state)
 fun Pill(text: String, ink: Color, fill: Color, dot: Color? = null) {
     val u = LocalDims.current
     Surface(shape = RoundedCornerShape(50), color = fill) {
-        Row(Modifier.height(u.d(42)).padding(horizontal = u.d(16)), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.height(u.d(38)).padding(horizontal = u.d(14)), verticalAlignment = Alignment.CenterVertically) {
             if (dot != null) {
-                Box(Modifier.size(u.d(10)).clip(CircleShape).background(dot))
+                Box(Modifier.size(u.d(9)).clip(CircleShape).background(dot))
                 Spacer(Modifier.size(u.d(8)))
             }
-            Text(text, color = ink, fontSize = u.t(17), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text, color = ink, fontSize = u.t(15), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

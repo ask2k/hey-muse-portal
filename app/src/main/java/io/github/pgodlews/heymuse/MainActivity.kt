@@ -19,12 +19,15 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.delay
 
 /**
  * The one screen: Muse's face, and behind the gear, the settings. Opening it starts the service,
@@ -39,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 class MainActivity : ComponentActivity() {
     private var showSettings by mutableStateOf(false)
     private var avatar by mutableStateOf<Avatar?>(null)
+    private var lastInteractionMs by mutableLongStateOf(0L)
 
     private var dismissRunnable: Runnable? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -92,6 +96,26 @@ class MainActivity : ComponentActivity() {
             )) {
                 val state by Assistant.state.collectAsState()
                 val dashboard by DashboardStore.state.collectAsState()
+                var dimClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        dimClockMs = System.currentTimeMillis()
+                        delay(5_000)
+                    }
+                }
+                val s = Assistant.settings
+                val recentlyTouched = dimClockMs - lastInteractionMs < NIGHT_WAKE_MS
+                val activeTalk = state.inCall || state.phase != Phase.IDLE || state.ringing != null
+                val nightDimActive = s.nightDimEnabled && !showSettings && !activeTalk && !recentlyTouched &&
+                    isInNightWindow(s.nightDimStartHour, s.nightDimEndHour, dimClockMs)
+                val nightDimAlpha = if (!nightDimActive) 0f else when (s.nightDimLevel) {
+                    0 -> 0.16f
+                    2 -> 0.52f
+                    else -> 0.32f
+                }
+                LaunchedEffect(nightDimActive, s.nightDimLevel) {
+                    applyNightBrightness(nightDimActive, s.nightDimLevel)
+                }
                 if (showSettings) {
                     BackHandler {
                         showSettings = false
@@ -120,6 +144,8 @@ class MainActivity : ComponentActivity() {
                         state = state,
                         dashboard = dashboard,
                         settings = Assistant.settings,
+                        nightDimActive = nightDimActive,
+                        nightDimAlpha = nightDimAlpha,
                         avatar = avatar,
                         myMuse = myMuse,
                         captions = Assistant.settings.captions,
@@ -156,9 +182,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserInteraction() {
         super.onUserInteraction()
+        lastInteractionMs = System.currentTimeMillis()
         cancelAutoDismiss()
         if (!showSettings && Assistant.state.value.phase == Phase.IDLE && Assistant.state.value.ringing == null) {
             scheduleAutoDismiss()
+        }
+    }
+
+    private fun applyNightBrightness(dimmed: Boolean, level: Int) {
+        val lp = window.attributes
+        val target = if (!dimmed) {
+            WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        } else {
+            when (level) {
+                0 -> 0.20f
+                2 -> 0.02f
+                else -> 0.08f
+            }
+        }
+        if (lp.screenBrightness != target) {
+            lp.screenBrightness = target
+            window.attributes = lp
         }
     }
 
@@ -225,6 +269,16 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val AUTO_DISMISS_DELAY_MS = 10_000L
+        const val NIGHT_WAKE_MS = 15_000L
+    }
+}
+
+fun isInNightWindow(startHour: Int, endHour: Int, nowMs: Long): Boolean {
+    val hour = java.util.Calendar.getInstance().apply { timeInMillis = nowMs }.get(java.util.Calendar.HOUR_OF_DAY)
+    return when {
+        startHour > endHour -> hour >= startHour || hour < endHour
+        startHour < endHour -> hour in startHour until endHour
+        else -> false
     }
 }
 

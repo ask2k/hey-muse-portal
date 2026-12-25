@@ -457,7 +457,8 @@ object Assistant {
     private fun listenForNote() {
         val status = _state.value.status
         if (!status.online) {
-            problem(excuse(status))
+            val (msg, resId) = excuseJa(status)
+            problem(msg, resId)
             return
         }
         voice?.stop()
@@ -470,10 +471,10 @@ object Assistant {
         _state.update { it.copy(phase = Phase.LISTENING, heard = "", answer = "", answerIsProblem = false, level = 0f) }
     }
 
-    private fun excuse(s: MuseStatus): String = when {
-        s.pairing -> "I'm pairing with the Muse app right now."
-        !s.paired -> "This Portal is not paired with Muse yet. Open the settings to pair it."
-        else -> "I can't reach Muse right now."
+    private fun excuseJa(s: MuseStatus): Pair<String, Int> = when {
+        s.pairing -> "ただいま Muse アプリとペアリング中です。" to R.raw.err_pairing
+        !s.paired -> "まだ Muse とペアリングされていません。設定画面からペアリングしてください。" to R.raw.err_unpaired
+        else -> "いま Muse に接続できません。少し待ってからもう一度話しかけてください。" to R.raw.err_offline
     }
 
     private fun onUtterance(pcm: ByteArray) {
@@ -496,14 +497,22 @@ object Assistant {
         }
         _state.update { it.copy(phase = Phase.IDLE, level = 0f) }
         DashboardStore.refreshSchedule(delayMs = 4000L)
+        DashboardStore.refreshUsage(delayMs = 4500L)
     }
 
-    /** Says why something cannot be done, and shows it. */
-    private fun problem(text: String) {
+    /** Says why something cannot be done, and shows it. Uses bundled Japanese voice when [rawRes] is given. */
+    private fun problem(text: String, rawRes: Int? = null) {
         phase = Phase.SPEAKING
         AudioFocus.request()
         _state.update { it.copy(phase = Phase.SPEAKING, answer = text, answerIsProblem = true, heard = "") }
-        say(text, again = false)
+        if (rawRes != null) {
+            val v = voice ?: return toIdle()
+            v.sayRawPcm(rawRes, level = ::voiceLevel) {
+                main.post { if (phase == Phase.SPEAKING) toIdle() }
+            }
+        } else {
+            say(text, again = false)
+        }
     }
 
     private fun say(text: String, again: Boolean) {
@@ -753,7 +762,10 @@ object Assistant {
     fun ask(text: String) {
         if (text.isBlank()) return
         val status = _state.value.status
-        if (!status.online) return problem(excuse(status))
+        if (!status.online) {
+            val (msg, resId) = excuseJa(status)
+            return problem(msg, resId)
+        }
         voice?.stop()
         newTurn()
         phase = Phase.THINKING
@@ -798,6 +810,7 @@ object Assistant {
                 _state.update { it.copy(status = s) }
                 if (s.online && !wasOnline) {
                     DashboardStore.refreshSchedule(delayMs = 1500L)
+                    DashboardStore.refreshUsage(delayMs = 2000L)
                 }
                 // The owner's avatar: fetched once online, and again every few hours.
                 if (s.online && settings.myMuse && System.currentTimeMillis() - avatarSyncedAt > AVATAR_EVERY_MS) {

@@ -25,7 +25,7 @@ data class WeatherInfo(
     val maxC: Double,
     val minC: Double,
     val rainProb: Int,
-    val windKmh: Double,
+    val windMs: Double,
     val weatherCode: Int,
     val labelJa: String,
     val icon: String,
@@ -49,23 +49,36 @@ data class ScheduleInfo(
     val updatedAtMs: Long = 0L,
 )
 
+data class UsageInfo(
+    val planName: String = "無料プラン",
+    val usedPercent: Int = -1,
+    val resetDate: String = "",
+    val extraUsedPercent: Int = -1,
+    val extraRemaining: String = "",
+    val updatedAtMs: Long = 0L,
+)
+
 data class DashboardState(
     val weather: WeatherInfo? = null,
     val weatherError: String = "",
-    val news: List<NewsItem> = emptyList(),
+    val newsByCategory: Map<String, List<NewsItem>> = emptyMap(),
     val battery: BatteryInfo = BatteryInfo(),
     val schedule: ScheduleInfo = ScheduleInfo(),
+    val usage: UsageInfo = UsageInfo(),
 )
 
 /**
- * Fetches and holds ambient dashboard data: Open-Meteo weather, Yahoo! News Japan RSS
- * (top-picks, entertainment, sports), device battery status, and Muse workspace schedule notes.
+ * Fetches and holds ambient dashboard data: Open-Meteo weather (m/s wind), Yahoo! News Japan RSS
+ * (top-picks, entertainment, sports), device battery status, Muse workspace schedule & token usage.
  */
 object DashboardStore {
     private const val TAG = "HeyMuseDash"
     private const val WEATHER_INTERVAL_MS = 20 * 60_000L
     private const val NEWS_INTERVAL_MS = 15 * 60_000L
     private const val SCHEDULE_INTERVAL_MS = 5 * 60_000L
+    private const val USAGE_INTERVAL_MS = 5 * 60_000L
+
+    val NEWS_CATEGORIES = listOf("主要", "エンタメ", "スポーツ")
 
     private val _state = MutableStateFlow(DashboardState())
     val state: StateFlow<DashboardState> = _state.asStateFlow()
@@ -77,6 +90,7 @@ object DashboardStore {
     private var lastWeatherAt = 0L
     private var lastNewsAt = 0L
     private var lastScheduleAt = 0L
+    private var lastUsageAt = 0L
 
     fun start(ctx: Context) {
         if (started) return
@@ -98,6 +112,10 @@ object DashboardStore {
                 if (now - lastScheduleAt >= SCHEDULE_INTERVAL_MS) {
                     lastScheduleAt = now
                     fetchScheduleNow()
+                }
+                if (now - lastUsageAt >= USAGE_INTERVAL_MS) {
+                    lastUsageAt = now
+                    fetchUsageNow()
                 }
                 try {
                     Thread.sleep(15_000L)
@@ -126,6 +144,15 @@ object DashboardStore {
         thread(name = "dash-schedule", isDaemon = true) {
             if (delayMs > 0L) runCatching { Thread.sleep(delayMs) }
             fetchScheduleNow()
+        }
+    }
+
+    fun refreshUsage(delayMs: Long = 0L) {
+        if (!started) return
+        lastUsageAt = System.currentTimeMillis()
+        thread(name = "dash-usage", isDaemon = true) {
+            if (delayMs > 0L) runCatching { Thread.sleep(delayMs) }
+            fetchUsageNow()
         }
     }
 
@@ -165,7 +192,7 @@ object DashboardStore {
             "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f" +
                 "&current=temperature_2m,weather_code,wind_speed_10m" +
                 "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
-                "&timezone=Asia%%2FTokyo&forecast_days=1",
+                "&wind_speed_unit=ms&timezone=Asia%%2FTokyo&forecast_days=1",
             lat, lon,
         )
         runCatching {
@@ -186,14 +213,14 @@ object DashboardStore {
                 maxC = maxT,
                 minC = minT,
                 rainProb = rainProb,
-                windKmh = wind,
+                windMs = wind,
                 weatherCode = code,
                 labelJa = label,
                 icon = icon,
                 updatedAtMs = System.currentTimeMillis(),
             )
             _state.update { it.copy(weather = info, weatherError = "") }
-            Log.i(TAG, "weather updated: $loc $label ${temp}C rain=$rainProb% wind=${wind}km/h code=$code")
+            Log.i(TAG, "weather updated: $loc $label ${temp}C rain=$rainProb% wind=${wind}m/s code=$code")
         }.onFailure { e ->
             Log.w(TAG, "weather fetch failed: ${e.message}")
             _state.update { it.copy(weatherError = "天気取得エラー") }
@@ -206,21 +233,20 @@ object DashboardStore {
             "エンタメ" to "https://news.yahoo.co.jp/rss/topics/entertainment.xml",
             "スポーツ" to "https://news.yahoo.co.jp/rss/topics/sports.xml",
         )
-        val perCategory = feeds.map { (cat, url) ->
-            runCatching { parseRssTitles(httpGet(url), cat, limit = 6) }
+        val map = LinkedHashMap<String, List<NewsItem>>()
+        var total = 0
+        for ((cat, url) in feeds) {
+            val list = runCatching { parseRssTitles(httpGet(url), cat, limit = 6) }
                 .onFailure { Log.w(TAG, "news fetch failed ($cat): ${it.message}") }
                 .getOrDefault(emptyList())
-        }
-        val merged = mutableListOf<NewsItem>()
-        val maxLen = perCategory.maxOfOrNull { it.size } ?: 0
-        for (i in 0 until maxLen) {
-            for (list in perCategory) {
-                if (i < list.size) merged += list[i]
+            if (list.isNotEmpty()) {
+                map[cat] = list
+                total += list.size
             }
         }
-        if (merged.isNotEmpty()) {
-            _state.update { it.copy(news = merged) }
-            Log.i(TAG, "news updated: ${merged.size} items")
+        if (total > 0) {
+            _state.update { it.copy(newsByCategory = map) }
+            Log.i(TAG, "news updated: $total items across ${map.size} categories")
         }
     }
 
@@ -246,11 +272,41 @@ object DashboardStore {
                 else -> "予定を読み込み中…"
             }
             Log.d(TAG, "schedule read ($path): $msg")
-            // Keep existing items if we already had some; otherwise show guidance.
             _state.update { cur ->
                 if (cur.schedule.items.isEmpty()) cur.copy(schedule = ScheduleInfo(emptyList(), status, cur.schedule.updatedAtMs))
                 else cur
             }
+        }
+    }
+
+    private fun fetchUsageNow() {
+        val s = runCatching { Assistant.settings }.getOrNull() ?: return
+        val path = s.usagePath.trim()
+        if (path.isEmpty() || !Assistant.state.value.status.online) return
+        val result = Assistant.readWorkspaceText(path)
+        if (result.isSuccess) {
+            val raw = result.getOrDefault("").trim()
+            runCatching {
+                // Tolerate optional markdown code fences around JSON.
+                val start = raw.indexOf('{')
+                val end = raw.lastIndexOf('}')
+                val jsonStr = if (start >= 0 && end > start) raw.substring(start, end + 1) else raw
+                val o = JSONObject(jsonStr)
+                val info = UsageInfo(
+                    planName = o.optString("plan_name", "無料プラン").ifBlank { "無料プラン" },
+                    usedPercent = if (o.has("used_percent")) o.optDouble("used_percent", -1.0).toInt().coerceIn(0, 100) else -1,
+                    resetDate = o.optString("reset_date", ""),
+                    extraUsedPercent = if (o.has("extra_used_percent")) o.optDouble("extra_used_percent", -1.0).toInt().coerceIn(0, 100) else -1,
+                    extraRemaining = o.optString("extra_remaining", ""),
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+                _state.update { it.copy(usage = info) }
+                Log.i(TAG, "usage updated: ${info.planName} ${info.usedPercent}% reset=${info.resetDate}")
+            }.onFailure { e ->
+                Log.w(TAG, "usage parse failed ($path): ${e.message}")
+            }
+        } else {
+            Log.d(TAG, "usage read ($path): ${result.exceptionOrNull()?.message}")
         }
     }
 
