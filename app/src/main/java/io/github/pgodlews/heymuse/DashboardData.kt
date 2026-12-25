@@ -250,9 +250,18 @@ object DashboardStore {
         }
     }
 
+    private fun normalizeVmPath(path: String): String {
+        val trimmed = path.trim().trimStart('/')
+        return when {
+            trimmed.startsWith("home/hatch/") -> trimmed.removePrefix("home/hatch/")
+            !trimmed.startsWith("workspace/") && trimmed.isNotEmpty() -> "workspace/$trimmed"
+            else -> trimmed
+        }
+    }
+
     private fun fetchScheduleNow() {
         val s = runCatching { Assistant.settings }.getOrNull() ?: return
-        val path = s.schedulePath.trim()
+        val path = normalizeVmPath(s.schedulePath)
         if (path.isEmpty()) {
             _state.update { it.copy(schedule = ScheduleInfo(emptyList(), "予定ファイル未設定", System.currentTimeMillis())) }
             return
@@ -281,7 +290,7 @@ object DashboardStore {
 
     private fun fetchUsageNow() {
         val s = runCatching { Assistant.settings }.getOrNull() ?: return
-        val path = s.usagePath.trim()
+        val path = normalizeVmPath(s.usagePath)
         if (path.isEmpty() || !Assistant.state.value.status.online) return
         val result = Assistant.readWorkspaceText(path)
         if (result.isSuccess) {

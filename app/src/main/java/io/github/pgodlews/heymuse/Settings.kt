@@ -105,12 +105,12 @@ class Settings(context: Context) {
 
     /** Workspace file path on Muse for today's schedule & reminders. */
     var schedulePath: String
-        get() = prefs.getString("schedule_path", "dashboard/today.md") ?: "dashboard/today.md"
+        get() = prefs.getString("schedule_path", DEFAULT_SCHEDULE_PATH) ?: DEFAULT_SCHEDULE_PATH
         set(v) = prefs.edit().putString("schedule_path", v.trim()).apply()
 
     /** Workspace file path on Muse for token usage JSON. */
     var usagePath: String
-        get() = prefs.getString("usage_path", "dashboard/usage.json") ?: "dashboard/usage.json"
+        get() = prefs.getString("usage_path", DEFAULT_USAGE_PATH) ?: DEFAULT_USAGE_PATH
         set(v) = prefs.edit().putString("usage_path", v.trim()).apply()
 
     /** auto, clear, rain, snow, wind, sakura, leaves, off */
@@ -160,6 +160,8 @@ class Settings(context: Context) {
 
     companion object {
         const val BUILT_IN = "builtin"
+        const val DEFAULT_SCHEDULE_PATH = "workspace/dashboard/today.md"
+        const val DEFAULT_USAGE_PATH = "workspace/dashboard/usage.json"
 
         fun isMeePet(): Boolean =
             Build.MODEL.equals("MeePet", ignoreCase = true) || Build.DEVICE.equals("MeePet", ignoreCase = true)
