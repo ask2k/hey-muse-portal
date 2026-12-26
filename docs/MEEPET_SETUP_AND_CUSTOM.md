@@ -15,7 +15,7 @@
 | 導入ランチャー | KISS Launcher（`fr.neamar.kiss`）※純正ホームのロックタスク回避用 |
 | Muse クライアント | `io.github.pgodlews.heymuse`（`ask2k/hey-muse-portal` の Actions ビルド） |
 | 電源運用 | **純正 AC アダプター（5V/3A 等）常時接続**（PC USB 給電は放電する） |
-| Muse 連携ファイル | `workspace/dashboard/today.md`（予定・記憶）<br>`workspace/dashboard/usage.json`（トークン利用状況） |
+| Muse 連携ファイル | `workspace/dashboard/today.md`（予定・記憶）<br>`workspace/dashboard/usage.json`（トークン利用状況）<br>`workspace/dashboard/status.json`（作業中ステータス）<br>`workspace/dashboard/choice.json`（画像＆テキスト選択カード） |
 | 音声・ウェイクワード | `sensitivity = 1.0`（しきい値 **`0.55`**） / `mic_gain = 1.0` / `voice_processing = false`<br>※少し長めに「みゅーーず」と呼びかけると反応しやすい |
 | 音量調整 | マスター（`STREAM_MUSIC`: `0〜15`）＋ ミューズ音声（`0〜100%`）＋ メディア音声（`0〜100%`） |
 | 天気データ | **気象庁公式（静岡県東部 `220000`/`220030`）＋ Open-Meteo ハイブリッド**（時々・一時・のち対応、風速 `m/s`） |
@@ -133,6 +133,8 @@ gh run download <RUN_ID> -R ask2k/hey-muse-portal -D .\apk_out
 5. `6c03e16`（Run `#51880864844`）: 天気予報を気象庁公式 API ＋ Open-Meteo のハイブリッド化（時々・一時・のち・補足文表示に対応）
 6. `338dd39`（Run `#51882906940`）: ウェイクワードしきい値を `0.55` まで拡張・ビデオ通話無言タイムアウト 20 秒化・終了フレーズ検知を追加
 7. `5855038`（Run `#51885129284`）: ホーム画面の音量調整（マスター・ミューズ・メディア分離）と通話／ホーム UI の日本語化を追加
+8. `b8a3b27`（Run `#51897370267`）: オンライン即時再接続（`Reconnect()`・`502/503/504` 起床ノック対象化）、作業中ステータス表示（`status.json`）、選択カード（`choice.json` + `ReadWorkspaceBytes`）を実装
+9. `541e7b4`（Run `#51905407771`）: 選択カード画像上限を `12〜16MB` に拡大＋省メモリ縮小デコード、全画面会話中も作業中ピル・選択バッジ・選択カードを表示、`dashboardMode` 時の `BackHandler` ガード追加
 
 ---
 
@@ -140,12 +142,12 @@ gh run download <RUN_ID> -R ask2k/hey-muse-portal -D .\apk_out
 
 | ファイル | 主な変更内容 |
 | :--- | :--- |
-| `core/heymuse/heymuse.go` | Muse VM のテキストファイルを読む `ReadWorkspaceFile(path)` を追加 |
+| `core/heymuse/heymuse.go` | Muse VM のテキストファイルを読む `ReadWorkspaceFile(path)`、画像等バイナリを読む `ReadWorkspaceBytes(path)`（上限 `16MB`）、即時再接続 `Reconnect()`（`502/503/504` ノック対象化）を追加 |
 | `core/heymuse/audio.go` | `cutoffFor()` の上限を `0.55` まで拡張（`Normal=0.99 / More=0.81 / High=0.68 / Max=0.55`） |
-| `app/src/main/java/io/github/pgodlews/heymuse/DashboardData.kt` | 天気（**気象庁公式＋Open-Meteo ハイブリッド**、清水町、`m/s` 風速、時々/一時/のち対応）、Yahoo!ニュース RSS 3ジャンル（主要・エンタメ・スポーツ）、バッテリー状態、Muse `today.md` / `usage.json` 取得とパス正規化 |
+| `app/src/main/java/io/github/pgodlews/heymuse/DashboardData.kt` | 天気（**気象庁公式＋Open-Meteo ハイブリッド**、清水町、`m/s` 風速、時々/一時/のち対応）、Yahoo!ニュース RSS 3ジャンル（主要・エンタメ・スポーツ）、バッテリー状態、Muse `today.md` / `usage.json` / `status.json` / `choice.json` 取得とパス正規化、画像読取上限 `12MB`＋`decodeSampledBitmap()` 縮小デコード |
 | `app/src/main/java/io/github/pgodlews/heymuse/WeatherEffects.kt` | 天気・季節・風速連動アニメーション（雨・雷雨・雪・からっ風・桜・紅葉・星空） |
-| `app/src/main/java/io/github/pgodlews/heymuse/HomeScreen.kt` | 新レイアウト実装（左: みゅーず＋トークン利用状況 / 右: 時計・天気・今後1週間の予定 / 下: ニュース3行）、夜間減光オーバーレイ、バッテリー・夜間・天気バッジ、**右上音量ボタン＋3系統音量ポップアップ**、**通話・ホーム UI 日本語化**（`会話終了` など） |
-| `app/src/main/java/io/github/pgodlews/heymuse/MainActivity.kt` | ダッシュボード常時表示（10秒自動バックグラウンド解除）、夜間減光（ハードウェア輝度＋黒ベール、タップで15秒一時復帰） |
+| `app/src/main/java/io/github/pgodlews/heymuse/HomeScreen.kt` | 新レイアウト実装（左: みゅーず＋トークン利用状況 / 右: 時計・天気・今後1週間の予定 / 下: ニュース3行）、夜間減光オーバーレイ、バッテリー・夜間・天気バッジ、**右上音量ボタン＋3系統音量ポップアップ**、**通話・ホーム UI 日本語化**（`会話終了` など）、**作業中ピル・選択バッジ・選択カード（`ChoiceOverlay`）**（全画面会話中も最前面表示） |
+| `app/src/main/java/io/github/pgodlews/heymuse/MainActivity.kt` | ダッシュボード常時表示（10秒自動バックグラウンド解除）、夜間減光（ハードウェア輝度＋黒ベール、タップで15秒一時復帰）、`dashboardMode` 時の `BackHandler` ガード（ランチャー誤復帰防止） |
 | `app/src/main/java/io/github/pgodlews/heymuse/Settings.kt` | MeePet デフォルト `sensitivity=1.0`, `mic_gain=1.0`、天気座標・気象庁コード（`220000`/`220030`）・予定/使用量パス・エフェクト・夜間減光・`museVolume`/`mediaVolume` 設定 |
 | `app/src/main/java/io/github/pgodlews/heymuse/SettingsScreen.kt` | 感度 `Normal/More/High/Max`、Mic gain（`1x〜8x`）、Dashboard mode、エフェクト手動切替、夜間減光設定、各種パス＆手動更新ボタン |
 | `app/src/main/java/io/github/pgodlews/heymuse/Sound.kt` | 本体スピーカー全体音量（`STREAM_MUSIC` `0〜15`）の取得・設定関数を追加 |
@@ -165,6 +167,30 @@ gh run download <RUN_ID> -R ask2k/hey-muse-portal -D .\apk_out
     "reset_date": "12月26日",
     "extra_used_percent": 0,
     "extra_remaining": "残り10億トークン"
+  }
+  ```
+- **`workspace/dashboard/status.json`**: 重い処理（画像生成・調査など）の開始・完了ステータス
+  ```json
+  { "busy": true, "task": "冬のコートの画像を作成中…", "kind": "image" }
+  ```
+- **`workspace/dashboard/choice.json`**: 画像・テキスト選択カード（新しい `id` のとき自動表示。`image` は省略可）
+  ```json
+  {
+    "id": "winter-coat-20261226-144652",
+    "title": "この冬のコート姿でいいですか？",
+    "options": [
+      {
+        "label": "A. この冬のコートで決定",
+        "desc": "あったかい雰囲気",
+        "image": "workspace/dashboard/option_a.png",
+        "reply": "Aの冬のコートにして"
+      },
+      {
+        "label": "B. やっぱり今のまま",
+        "desc": "変更しない",
+        "reply": "Bの今のままにして"
+      }
+    ]
   }
   ```
 
@@ -193,16 +219,19 @@ gh run download <RUN_ID> -R ask2k/hey-muse-portal -D .\apk_out
 | `today.md` / `usage.json` が `HTTP 404` | `/fs/raw/` は絶対パス `/home/hatch/...` ではなくホーム相対パス `workspace/dashboard/...` が必要 | パスを `workspace/dashboard/...` に修正し、コード側でも自動正規化を追加 |
 | 天気が実際（小雨）と異なり「快晴」と出た | Open-Meteo の数値予報モデルが局地的なしぐれを取りこぼし、降水確率も 1 日の最大値表示だった | **気象庁公式 API（静岡県東部）＋ Open-Meteo ハイブリッド** に変更（「曇時々晴」「所により雪か雨」など） |
 | 「会話終了」と言っても待ち受けに戻らない | デフォルトのビデオ通話（SRTP）は認識テキスト（`onCallHeard`）も終了合図（`onCallStop`）もアプリへ飛んでこない仕様 | ビデオ通話の無言終了を **20秒** に短縮＋音声通話モード（Video calls OFF）向けの **終了フレーズ検知** を追加 |
+| 選択カードで画像が表示されない | 画像が約 `2.8MB`（`2,815,262 bytes`）あり、初期上限 `2MB` を超過して `muse: the file is too big` になっていた | `heymuse.go` を `16MB`、`DashboardData.kt` を `12MB` に拡大し、`decodeSampledBitmap()` の縮小デコードを追加 |
+| 全画面会話中に作業中ピル・選択カードが出ない | UI 表示条件に `!state.inCall` が入っていた | 条件を外し、会話中も `⚙ 作業中` ピル・`📋 選択` バッジ・`ChoiceOverlay` を最前面表示に変更 |
+| バックグラウンド時に KISS Launcher へ戻ることがある | ログ上クラッシュはなし（戻る操作の誤検知の疑い） | `dashboardMode` 時の `BackHandler` ガードを追加して誤復帰を防止 |
 
 ---
 
 ## 6. 次回やりたいことメモ（見た目＆便利機能の拡張案）
 
-- [ ] **見た目のさらなるブラッシュアップ**（カードデザイン、フォントバランス、キャラ周りの表現、背景壁紙アップロード対応）
-- [ ] **オンライン復帰の改善**（`Offline` ピルタップで即再接続、`502/503` 等の HTTP ステータス可視化と起床リトライ）
+- [ ] **見た目のさらなるブラッシュアップ**（カードデザイン、フォントバランス、キャラ周りの表現、背景壁紙アップロード対応、選択カードの画像あり／なし高さ揃え）
+- [x] **オンライン復帰の改善**（`Offline` ピルタップで即再接続、`502/503/504` の起床リトライ）— `b8a3b27` で実装済み
 - [ ] **無音の字幕通知**（`workspace/dashboard/notice.md` またはローカル HTTP サーバー経由で電車遅延・メール新着・伝言をテロップ表示）
 - [ ] **Google カレンダー連携**（必要になれば非公開 iCal `.ics` URL を読んで予定と合算）
-- [ ] **聞き取り待ち時間の調整**（`VIDEO_IDLE_MS` の 45 秒を好みに合わせて短縮／設定化）
+- [x] **聞き取り待ち時間の調整**（`VIDEO_IDLE_MS` を 45秒 → 20秒に短縮済み／設定化は必要に応じて）
 - [ ] **お好みウィジェット**（ゴミ出し日、為替/株価、室内温湿度など）
 - [ ] **Muse 依頼での YouTube 縮小再生（ミニプレイヤー）**
   - `workspace/dashboard/media.json`（例: `type`, `video_id`, `title`, `action: play/pause/stop`）を会話終了後に読み込んで、`WebView`（YouTube 埋め込み）のミニプレイヤーで再生・停止
@@ -213,13 +242,11 @@ gh run download <RUN_ID> -R ask2k/hey-muse-portal -D .\apk_out
   - **Spotify**: Google Play 非依存で動きやすく、Spotify Connect や Muse 経由の API 制御と相性が良い
   - **YouTube Music**: 上記 YouTube ミニプレイヤー / `WebView` の延長で再生しやすい
   - **Apple Music / Amazon Music**: 公式アプリは Play サービス依存・認証負荷があるため実機検証が必要
-- [ ] **「どっちがいい？」選択カード（画像＆テキスト対応・チャット画面不要）**
+- [x] **「どっちがいい？」選択カード（画像＆テキスト対応・チャット画面不要）** — `b8a3b27` / `541e7b4` で実装・実機確認済み
   - `workspace/dashboard/choice.json`（`id`, `title`, `options: [{ label, desc, image, reply }]`）を監視し、新しい `id` のときだけ自動ポップアップ
-  - 画像パス指定時は既存 `ReadFile` で候補画像を大きく並べて表示（テキストのみなら大ボタン表示）
+  - 画像パス指定時は `ReadWorkspaceBytes`（上限 `12〜16MB`）＋縮小デコードで候補画像を表示（テキストのみならボタン表示）
   - タップすると `AskText(reply)` で Muse へ返答して閉じる（`×後で` で非表示・再表示バッジ付き）
   - 選択肢を 1 つ（「閉じる」のみ）にすれば、Muse が作った画像・図を単発で大きく見せるビューアとしても兼用可能
-- [ ] **作業中（Busy）ステータス表示（画像生成などの重い処理向け）**
-  - `workspace/dashboard/status.json`（`busy`, `task`, `kind`, `started_at`）を監視し、処理中であることを家族にも一目で分かりやすく表示
-  - キャラ枠のオレンジ／黄色脈動リング＋取得済みアバター動画（`making_something` / `working` / `waiting_for_subagents`）を自動再生
-  - タスク内容と経過時間カウンター（例: `冬のコートの画像を作成中… 0:38`）を表示し、通常タップの割り込みをガード
-  - 完了（`busy: false`）時に軽いチャイム＋字幕通知、成果物があれば上記 `choice.json` ポップアップへそのまま連携
+- [x] **作業中（Busy）ステータス表示（画像生成などの重い処理向け）** — `b8a3b27` / `541e7b4` で実装済み
+  - `workspace/dashboard/status.json`（`busy`, `task`, `kind`, `started_at`）を監視し、会話中を含め `⚙ 作業中` ピル等で処理中であることを表示
+  - 今後必要に応じて：キャラ枠脈動リング・完了チャイムなどの演出強化
