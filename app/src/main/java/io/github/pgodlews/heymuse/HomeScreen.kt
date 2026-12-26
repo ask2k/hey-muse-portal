@@ -404,11 +404,14 @@ private fun WeatherCard(weather: WeatherInfo?, error: String) {
             Spacer(Modifier.width(u.d(6)))
             Text(String.format(Locale.US, "風 %.1fm/s", weather.windMs), color = InkMuted, fontSize = u.t(14), maxLines = 1)
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(u.d(10))) {
-            Text(weather.icon, fontSize = u.t(36))
-            Column {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(u.d(8))) {
+            Text(weather.icon, fontSize = u.t(if (weather.icon.length > 2) 26 else 36), maxLines = 1)
+            Column(Modifier.weight(1f)) {
                 Text("${weather.tempC.roundToInt()}°C", color = Ink, fontSize = u.t(34), fontWeight = FontWeight.SemiBold, lineHeight = u.t(36))
                 Text(weather.labelJa, color = InkSoft, fontSize = u.t(16), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (weather.detailJa.isNotEmpty()) {
+                    Text(weather.detailJa, color = InkMuted, fontSize = u.t(12), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

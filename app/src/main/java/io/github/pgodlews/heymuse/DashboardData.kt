@@ -29,6 +29,8 @@ data class WeatherInfo(
     val weatherCode: Int,
     val labelJa: String,
     val icon: String,
+    val detailJa: String = "",
+    val source: String = "Open-Meteo",
     val updatedAtMs: Long,
 )
 
@@ -206,21 +208,39 @@ object DashboardStore {
             val maxT = daily.getJSONArray("temperature_2m_max").getDouble(0)
             val minT = daily.getJSONArray("temperature_2m_min").getDouble(0)
             val rainProb = daily.getJSONArray("precipitation_probability_max").optInt(0, 0)
-            val (icon, label) = describeWmo(code)
+            val (wmoIcon, wmoLabel) = describeWmo(code)
+            var icon = wmoIcon
+            var label = wmoLabel
+            var detail = ""
+            var finalRainProb = rainProb
+            var source = "Open-Meteo"
+
+            // Hybrid: enrich Japanese forecast text/icons/pop from JMA (気象庁) when available.
+            val jma = fetchJmaForecast(s.jmaOfficeCode, s.jmaAreaCode)
+            if (jma != null) {
+                icon = jma.icon
+                label = jma.label
+                detail = jma.detail
+                if (jma.maxPop != null) finalRainProb = jma.maxPop
+                source = "JMA(${jma.code})+OM"
+            }
+
             val info = WeatherInfo(
                 location = loc,
                 tempC = temp,
                 maxC = maxT,
                 minC = minT,
-                rainProb = rainProb,
+                rainProb = finalRainProb,
                 windMs = wind,
                 weatherCode = code,
                 labelJa = label,
                 icon = icon,
+                detailJa = detail,
+                source = source,
                 updatedAtMs = System.currentTimeMillis(),
             )
             _state.update { it.copy(weather = info, weatherError = "") }
-            Log.i(TAG, "weather updated: $loc $label ${temp}C rain=$rainProb% wind=${wind}m/s code=$code")
+            Log.i(TAG, "weather updated [$source]: $loc $label ($detail) ${temp}C rain=$finalRainProb% wind=${wind}m/s wmo=$code")
         }.onFailure { e ->
             Log.w(TAG, "weather fetch failed: ${e.message}")
             _state.update { it.copy(weatherError = "天気取得エラー") }
@@ -379,6 +399,159 @@ object DashboardStore {
             return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             conn.disconnect()
+        }
+    }
+
+    private data class JmaForecast(
+        val code: String,
+        val icon: String,
+        val label: String,
+        val detail: String,
+        val maxPop: Int?,
+    )
+
+    private fun fetchJmaForecast(officeCode: String, areaCode: String): JmaForecast? {
+        if (officeCode.isBlank() || areaCode.isBlank()) return null
+        return runCatching {
+            val url = "https://www.jma.go.jp/bosai/forecast/data/forecast/$officeCode.json"
+            val arr = org.json.JSONArray(httpGet(url))
+            val today = arr.getJSONObject(0)
+            val timeSeries = today.getJSONArray("timeSeries")
+
+            // timeSeries[0]: weatherCodes & Japanese forecast text
+            val ts0 = timeSeries.getJSONObject(0)
+            val areas0 = ts0.getJSONArray("areas")
+            var target0: JSONObject? = null
+            for (i in 0 until areas0.length()) {
+                val a = areas0.getJSONObject(i)
+                if (a.getJSONObject("area").optString("code") == areaCode) {
+                    target0 = a
+                    break
+                }
+            }
+            if (target0 == null && areas0.length() > 0) target0 = areas0.getJSONObject(0)
+            if (target0 == null) return null
+
+            val wCode = target0.getJSONArray("weatherCodes").optString(0, "")
+            val rawText = target0.getJSONArray("weathers").optString(0, "")
+                .replace('　', ' ')
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            val (jmaIcon, jmaLabel) = describeJmaCode(wCode, rawText)
+            val detail = extractJmaDetail(rawText)
+
+            // timeSeries[1]: today's precipitation probabilities (6h slots)
+            var maxPop: Int? = null
+            if (timeSeries.length() > 1) {
+                val ts1 = timeSeries.getJSONObject(1)
+                val times1 = ts1.getJSONArray("timeDefines")
+                val todayPrefix = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.JAPAN).format(java.util.Date())
+                val areas1 = ts1.getJSONArray("areas")
+                var target1: JSONObject? = null
+                for (i in 0 until areas1.length()) {
+                    val a = areas1.getJSONObject(i)
+                    if (a.getJSONObject("area").optString("code") == areaCode) {
+                        target1 = a
+                        break
+                    }
+                }
+                if (target1 != null && target1.has("pops")) {
+                    val pops = target1.getJSONArray("pops")
+                    for (i in 0 until minOf(pops.length(), times1.length())) {
+                        val t = times1.optString(i, "")
+                        if (t.startsWith(todayPrefix)) {
+                            val p = pops.optString(i, "").toIntOrNull()
+                            if (p != null) {
+                                maxPop = if (maxPop == null) p else maxOf(maxPop!!, p)
+                            }
+                        }
+                    }
+                }
+            }
+            JmaForecast(wCode, jmaIcon, jmaLabel, detail, maxPop)
+        }.onFailure { e ->
+            Log.w(TAG, "JMA forecast fetch failed: ${e.message}")
+        }.getOrNull()
+    }
+
+    private fun extractJmaDetail(rawText: String): String {
+        val idx = rawText.indexOf("所により")
+        if (idx >= 0) return rawText.substring(idx).replace(" ", "")
+        return ""
+    }
+
+    fun describeJmaCode(code: String, fallbackText: String): Pair<String, String> = when (code) {
+        // 100s: Sunny
+        "100" -> "☀" to "晴れ"
+        "101" -> "☀⛅" to "晴時々曇"
+        "102" -> "☀🌦" to "晴一時雨"
+        "103" -> "☀🌦" to "晴時々雨"
+        "104" -> "☀🌨" to "晴一時雪"
+        "105" -> "☀🌨" to "晴時々雪"
+        "110" -> "☀→☁" to "晴のち曇"
+        "111" -> "☀→☁" to "晴のち曇"
+        "112" -> "☀→🌧" to "晴のち雨"
+        "113" -> "☀→🌧" to "晴のち雨"
+        "114" -> "☀→🌧" to "晴のち雨"
+        "115" -> "☀→❄" to "晴のち雪"
+        "116" -> "☀→❄" to "晴のち雪"
+        "117" -> "☀→❄" to "晴のち雪"
+        "118" -> "☀→🌧" to "晴のち雨か雪"
+        "119" -> "☀→⛈" to "晴のち雷雨"
+        // 200s: Cloudy
+        "200" -> "☁" to "曇り"
+        "201" -> "☁🌤" to "曇時々晴"
+        "202" -> "☁🌦" to "曇一時雨"
+        "203" -> "☁🌧" to "曇時々雨"
+        "204" -> "☁🌨" to "曇一時雪"
+        "205" -> "☁❄" to "曇時々雪"
+        "206" -> "☁🌦" to "曇一時雨"
+        "207" -> "☁🌧" to "曇時々雨"
+        "208" -> "☁⛈" to "曇一時雷雨"
+        "209" -> "🌫" to "霧"
+        "210" -> "☁→☀" to "曇のち晴"
+        "211" -> "☁→☀" to "曇のち晴"
+        "212" -> "☁→🌧" to "曇のち雨"
+        "213" -> "☁→🌧" to "曇のち雨"
+        "214" -> "☁→🌧" to "曇のち雨"
+        "215" -> "☁→❄" to "曇のち雪"
+        "216" -> "☁→❄" to "曇のち雪"
+        "217" -> "☁→❄" to "曇のち雪"
+        "218" -> "☁→🌧" to "曇のち雨か雪"
+        "219" -> "☁→⛈" to "曇のち雷雨"
+        "220" -> "☁→🌧" to "曇時々雨"
+        "222" -> "☁→🌧" to "曇時々雨"
+        // 300s: Rain
+        "300" -> "🌧" to "雨"
+        "301" -> "🌧☀" to "雨時々晴"
+        "302" -> "🌧☁" to "雨時々止む"
+        "303" -> "🌧❄" to "雨時々雪"
+        "304" -> "🌧" to "雨か雪"
+        "308" -> "⛈" to "大雨・暴風雨"
+        "311" -> "🌧→☀" to "雨のち晴"
+        "313" -> "🌧→☁" to "雨のち曇"
+        "314" -> "🌧→❄" to "雨のち雪"
+        "315" -> "🌧→❄" to "雨のち雪"
+        "316" -> "🌧→☀" to "雨のち晴"
+        "317" -> "🌧→☁" to "雨のち曇"
+        // 400s: Snow
+        "400" -> "❄" to "雪"
+        "401" -> "❄☀" to "雪時々晴"
+        "402" -> "❄☁" to "雪時々止む"
+        "403" -> "❄🌧" to "雪時々雨"
+        "411" -> "❄→☀" to "雪のち晴"
+        "413" -> "❄→☁" to "雪のち曇"
+        "414" -> "❄→🌧" to "雪のち雨"
+        else -> {
+            val short = fallbackText.replace(" ", "").take(8).ifEmpty { "天気($code)" }
+            val fallbackIcon = when {
+                code.startsWith("1") -> "☀"
+                code.startsWith("2") -> "☁"
+                code.startsWith("3") -> "🌧"
+                code.startsWith("4") -> "❄"
+                else -> "🌤"
+            }
+            fallbackIcon to short
         }
     }
 

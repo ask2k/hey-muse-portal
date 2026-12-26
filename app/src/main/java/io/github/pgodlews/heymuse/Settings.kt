@@ -103,6 +103,15 @@ class Settings(context: Context) {
         get() = prefs.getString("weather_lon", "138.9027") ?: "138.9027"
         set(v) = prefs.edit().putString("weather_lon", v.trim()).apply()
 
+    /** JMA (気象庁) forecast codes: 220000 = 静岡県, 220030 = 東部 */
+    var jmaOfficeCode: String
+        get() = prefs.getString("jma_office_code", "220000") ?: "220000"
+        set(v) = prefs.edit().putString("jma_office_code", v.trim()).apply()
+
+    var jmaAreaCode: String
+        get() = prefs.getString("jma_area_code", "220030") ?: "220030"
+        set(v) = prefs.edit().putString("jma_area_code", v.trim()).apply()
+
     /** Workspace file path on Muse for today's schedule & reminders. */
     var schedulePath: String
         get() = prefs.getString("schedule_path", DEFAULT_SCHEDULE_PATH) ?: DEFAULT_SCHEDULE_PATH
