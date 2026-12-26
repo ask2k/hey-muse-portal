@@ -295,7 +295,15 @@ object Assistant {
         core.setDisplayName(settings.displayName)
         core.setMuseVoice(settings.museVoice)
         earsWanted = settings.sensitivity
+        applyMuseVolume()
         if (micChanged) thread { mic?.restart() }
+    }
+
+    fun applyMuseVolume() {
+        val vol = (settings.museVolume / 100f).coerceIn(0f, 1f)
+        callPlayer?.setGain(vol)
+        voice?.updateVolume()
+        answerPlayer?.let { p -> runCatching { p.setVolume(vol, vol) } }
     }
 
     // ---- Turns, on the main thread ----
@@ -364,7 +372,7 @@ object Assistant {
         callVideo = video
         lastCallVoice = System.currentTimeMillis()
         if (video) {
-            val player = CallPlayer(Opus.RATE, ::callLevel)
+            val player = CallPlayer(Opus.RATE, ::callLevel, initialGain = settings.museVolume / 100f)
             callPlayer = player
             val ok = runCatching {
                 opusIn = Opus.Decoder { pcm -> player.write(pcm) }
@@ -376,7 +384,7 @@ object Assistant {
                 callVideo = false
             }
         }
-        if (!callVideo) callPlayer = CallPlayer(Heymuse.CallRate.toInt(), ::callLevel)
+        if (!callVideo) callPlayer = CallPlayer(Heymuse.CallRate.toInt(), ::callLevel, initialGain = settings.museVolume / 100f)
         calling = true
         phase = Phase.LISTENING
         _state.update { it.copy(phase = Phase.LISTENING, inCall = true, videoCall = callVideo, videoWidth = 0, videoHeight = 0,

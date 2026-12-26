@@ -127,6 +127,21 @@ object Sound {
         am.setStreamVolume(AudioManager.STREAM_MUSIC, index, AudioManager.FLAG_SHOW_UI)
         return volume(context, steps)
     }
+
+    /** Raw master volume index for STREAM_MUSIC (0..max). */
+    fun masterVolume(context: Context): Int =
+        context.getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_MUSIC)
+
+    fun maxMasterVolume(context: Context): Int =
+        context.getSystemService(AudioManager::class.java).getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+
+    fun setMasterVolume(context: Context, index: Int): Int {
+        val am = context.getSystemService(AudioManager::class.java)
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val target = index.coerceIn(0, max)
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        return am.getStreamVolume(AudioManager.STREAM_MUSIC)
+    }
 }
 
 /**

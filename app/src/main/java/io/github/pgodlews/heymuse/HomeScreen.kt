@@ -40,6 +40,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -58,6 +61,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -108,6 +112,20 @@ fun HomeScreen(
         }
     }
 
+    var showVolume by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    var masterVol by remember { mutableIntStateOf(Sound.masterVolume(ctx)) }
+    val maxMasterVol = remember { Sound.maxMasterVolume(ctx).coerceAtLeast(1) }
+    var museVol by remember { mutableIntStateOf(settings.museVolume) }
+    var mediaVol by remember { mutableIntStateOf(settings.mediaVolume) }
+    LaunchedEffect(showVolume) {
+        if (showVolume) {
+            masterVol = Sound.masterVolume(ctx)
+            museVol = settings.museVolume
+            mediaVol = settings.mediaVolume
+        }
+    }
+
     val talking = state.inCall || state.phase == Phase.SPEAKING ||
         (state.phase == Phase.THINKING && state.heard.isNotEmpty())
     val showDashboard = !talking && settings.dashboardMode
@@ -131,7 +149,16 @@ fun HomeScreen(
         CompositionLocalProvider(LocalDims provides dims) {
             val u = dims
             Column(Modifier.fillMaxSize().padding(horizontal = u.d(28), vertical = u.d(18))) {
-                TopBar(state, dashboard, showDashboard, activeEffect, nightDimActive, onSettings)
+                TopBar(
+                    state = state,
+                    dashboard = dashboard,
+                    showDashboard = showDashboard,
+                    activeEffect = activeEffect,
+                    nightDimActive = nightDimActive,
+                    masterVol = masterVol,
+                    onVolume = { showVolume = !showVolume },
+                    onSettings = onSettings,
+                )
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     when {
                         talking && dims.wide -> {
@@ -190,6 +217,27 @@ fun HomeScreen(
                 }
             }
             state.ringing?.let { Ringing(it) }
+            if (showVolume) {
+                VolumeOverlay(
+                    masterVol = masterVol,
+                    maxMasterVol = maxMasterVol,
+                    museVol = museVol,
+                    mediaVol = mediaVol,
+                    onMasterChange = { v ->
+                        masterVol = Sound.setMasterVolume(ctx, v)
+                    },
+                    onMuseChange = { v ->
+                        museVol = v.coerceIn(0, 100)
+                        settings.museVolume = museVol
+                        Assistant.applyMuseVolume()
+                    },
+                    onMediaChange = { v ->
+                        mediaVol = v.coerceIn(0, 100)
+                        settings.mediaVolume = mediaVol
+                    },
+                    onDismiss = { showVolume = false },
+                )
+            }
         }
 
         // Software dimming veil on top of hardware brightness reduction during night hours.
@@ -586,9 +634,9 @@ private fun effectBadge(effect: AmbientEffect): String? = when (effect) {
 private fun museName(state: UiState) = state.status.agentName.ifEmpty { "Muse" }
 
 private fun idleHint(state: UiState, wakeWord: Boolean): String = when (state.phase) {
-    Phase.LISTENING -> "Listening… tap when you're done"
-    Phase.THINKING -> "Thinking…"
-    else -> if (wakeWord && state.wakeReady) "Say “Hey Muse”, or tap to talk" else "Tap to talk"
+    Phase.LISTENING -> "聞いています… 話し終わったらタップ"
+    Phase.THINKING -> "考えています…"
+    else -> if (wakeWord && state.wakeReady) "「Hey Muse」またはタップで会話" else "タップして会話"
 }
 
 private fun idleHintJa(state: UiState, wakeWord: Boolean): String = when (state.phase) {
@@ -628,7 +676,7 @@ private fun Words(state: UiState, captions: Boolean, center: Boolean) {
     ) {
         if (captions && state.heard.isNotEmpty()) {
             Text(
-                "You: “${state.heard}”",
+                "あなた：「${state.heard}」",
                 color = InkSoft,
                 fontSize = u.t(20),
                 lineHeight = u.t(28),
@@ -653,13 +701,13 @@ private fun Words(state: UiState, captions: Boolean, center: Boolean) {
                 )
             }
             state.inCall && state.videoCall -> Text(
-                if (state.phase == Phase.SPEAKING) "${museName(state)} is talking" else "${museName(state)} is listening",
+                if (state.phase == Phase.SPEAKING) "${museName(state)}が話しています…" else "聞いています…",
                 color = InkSoft,
                 fontSize = u.t(24),
                 textAlign = align,
             )
-            state.phase == Phase.THINKING -> Text("Thinking…", color = Accent, fontSize = u.t(26), textAlign = align)
-            state.inCall -> Text("Listening…", color = Accent, fontSize = u.t(26), textAlign = align)
+            state.phase == Phase.THINKING -> Text("考えています…", color = Accent, fontSize = u.t(26), textAlign = align)
+            state.inCall -> Text("聞いています…", color = Accent, fontSize = u.t(26), textAlign = align)
         }
     }
 }
@@ -671,6 +719,8 @@ private fun TopBar(
     showDashboard: Boolean,
     activeEffect: AmbientEffect,
     nightDimActive: Boolean,
+    masterVol: Int,
+    onVolume: () -> Unit,
     onSettings: () -> Unit,
 ) {
     val u = LocalDims.current
@@ -702,12 +752,26 @@ private fun TopBar(
         if (nightDimActive) Pill("🌙 夜間", InkSoft, Glass)
         BatteryPill(dashboard.battery)
         if (!state.inCall && !showDashboard) StatusPill(state)
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = Glass,
+            modifier = Modifier.clickable(onClick = onVolume),
+        ) {
+            Row(
+                Modifier.height(u.d(42)).padding(horizontal = u.d(14)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(u.d(4)),
+            ) {
+                Text(if (masterVol <= 0) "🔇" else "🔊", fontSize = u.t(16))
+                Text("$masterVol", color = Ink, fontSize = u.t(16), fontWeight = FontWeight.SemiBold)
+            }
+        }
         IconButton(
             onClick = onSettings,
             modifier = Modifier.size(u.d(48)),
             colors = IconButtonDefaults.iconButtonColors(containerColor = Glass, contentColor = Ink),
         ) {
-            Icon(Icons.Filled.Settings, contentDescription = "Settings", modifier = Modifier.size(u.d(24)))
+            Icon(Icons.Filled.Settings, contentDescription = "設定", modifier = Modifier.size(u.d(24)))
         }
     }
 }
@@ -745,7 +809,7 @@ private fun CallPill(state: UiState) {
             delay(1000)
         }
     }
-    val what = if (state.videoCall) "Video call with ${museName(state)}" else "In a call with ${museName(state)}"
+    val what = if (state.videoCall) "${museName(state)}とビデオ通話中" else "${museName(state)}と通話中"
     Pill("$what · ${countdown(now - started + 1000)}", Good, Good.copy(alpha = 0.14f), dot = Good)
 }
 
@@ -775,11 +839,11 @@ fun Pill(text: String, ink: Color, fill: Color, dot: Color? = null) {
 fun statusLine(state: UiState): Pair<String, Color> {
     val s = state.status
     return when {
-        s.pairing -> "Pairing" to Accent
+        s.pairing -> "ペアリング中" to Accent
         s.online -> s.agentName.ifEmpty { "Muse" } to Good
-        s.phase == heymuse.Heymuse.PhaseConnecting -> "Connecting" to Warning
-        s.paired -> "Offline" to Warning
-        else -> "Not paired" to InkMuted
+        s.phase == heymuse.Heymuse.PhaseConnecting -> "接続中" to Warning
+        s.paired -> "オフライン" to Warning
+        else -> "未ペアリング" to InkMuted
     }
 }
 
@@ -801,15 +865,15 @@ private fun BottomBar(state: UiState) {
         when {
             state.inCall -> {
                 if (!state.videoCall && state.phase == Phase.SPEAKING) {
-                    BigButton("Stop talking", Glass, Ink) { Assistant.interrupt() }
+                    BigButton("話すのを止める", Glass, Ink) { Assistant.interrupt() }
                 }
-                BigButton("End call", Hangup, Color(0xFF2A0E06)) { Assistant.hangUp() }
+                BigButton("会話終了", Hangup, Color(0xFF2A0E06)) { Assistant.hangUp() }
             }
-            state.phase == Phase.SPEAKING -> BigButton("Stop", Glass, Ink) { Assistant.tap() }
+            state.phase == Phase.SPEAKING -> BigButton("停止", Glass, Ink) { Assistant.tap() }
             else -> {
-                state.timers.take(3).forEach { t -> Pill("${t.label.ifEmpty { "Timer" }} · ${countdown(t.endMs - now)}", Ink, Glass) }
+                state.timers.take(3).forEach { t -> Pill("${t.label.ifEmpty { "タイマー" }} · ${countdown(t.endMs - now)}", Ink, Glass) }
                 state.alarms.filter { it.on }.minByOrNull { it.nextMs }?.let { a ->
-                    Pill("Alarm ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(a.nextMs))}${if (a.label.isNotEmpty()) " · ${a.label}" else ""}", Ink, Glass)
+                    Pill("アラーム ${DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(a.nextMs))}${if (a.label.isNotEmpty()) " · ${a.label}" else ""}", Ink, Glass)
                 }
             }
         }
@@ -830,9 +894,9 @@ private fun BigButton(text: String, fill: Color, ink: Color, onClick: () -> Unit
 }
 
 fun micWarningShort(state: UiState): String? = when (state.mic) {
-    Mic.State.NO_PERMISSION -> "Microphone not allowed"
-    Mic.State.SILENCED -> "Mic muted? Check the privacy switch"
-    Mic.State.FAILED -> "Microphone unavailable"
+    Mic.State.NO_PERMISSION -> "マイク未許可"
+    Mic.State.SILENCED -> "マイク無音"
+    Mic.State.FAILED -> "マイク利用不可"
     else -> null
 }
 
@@ -879,6 +943,137 @@ private fun Orb(phase: Phase, level: Float, modifier: Modifier) {
 }
 
 @Composable
+private fun VolumeOverlay(
+    masterVol: Int,
+    maxMasterVol: Int,
+    museVol: Int,
+    mediaVol: Int,
+    onMasterChange: (Int) -> Unit,
+    onMuseChange: (Int) -> Unit,
+    onMediaChange: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val u = LocalDims.current
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.52f))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .widthIn(min = u.d(420), max = u.d(560))
+                .clip(RoundedCornerShape(u.d(28)))
+                .background(Color(0xEE18152B))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(u.d(28)))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
+                .padding(horizontal = u.d(28), vertical = u.d(24)),
+            verticalArrangement = Arrangement.spacedBy(u.d(16)),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("🔊 音量調整", color = Ink, fontSize = u.t(24), fontWeight = FontWeight.SemiBold)
+                Button(
+                    onClick = { onMasterChange(if (masterVol > 0) 0 else 7) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Glass, contentColor = Ink),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.height(u.d(40)),
+                ) {
+                    Text(if (masterVol > 0) "ミュート" else "解除", fontSize = u.t(15))
+                }
+            }
+            VolumeSliderRow(
+                label = "マスター（本体スピーカー）",
+                valueText = "$masterVol / $maxMasterVol",
+                value = masterVol.toFloat(),
+                range = 0f..maxMasterVol.toFloat(),
+                onChange = { onMasterChange(it.roundToInt()) },
+                onStepMinus = { onMasterChange(masterVol - 1) },
+                onStepPlus = { onMasterChange(masterVol + 1) },
+            )
+            VolumeSliderRow(
+                label = "ミューズ音声",
+                valueText = "$museVol%",
+                value = museVol.toFloat(),
+                range = 0f..100f,
+                onChange = { onMuseChange(it.roundToInt()) },
+                onStepMinus = { onMuseChange(museVol - 10) },
+                onStepPlus = { onMuseChange(museVol + 10) },
+            )
+            VolumeSliderRow(
+                label = "メディア（音楽・動画用）",
+                valueText = "$mediaVol%",
+                value = mediaVol.toFloat(),
+                range = 0f..100f,
+                onChange = { onMediaChange(it.roundToInt()) },
+                onStepMinus = { onMediaChange(mediaVol - 10) },
+                onStepPlus = { onMediaChange(mediaVol + 10) },
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF1A1330)),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.height(u.d(46)),
+                ) {
+                    Text("閉じる", fontSize = u.t(17), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VolumeSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+    onStepMinus: () -> Unit,
+    onStepPlus: () -> Unit,
+) {
+    val u = LocalDims.current
+    Column(verticalArrangement = Arrangement.spacedBy(u.d(4))) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = InkSoft, fontSize = u.t(16), fontWeight = FontWeight.Medium)
+            Text(valueText, color = Ink, fontSize = u.t(17), fontWeight = FontWeight.SemiBold)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(u.d(10))) {
+            Button(
+                onClick = onStepMinus,
+                colors = ButtonDefaults.buttonColors(containerColor = Glass, contentColor = Ink),
+                shape = CircleShape,
+                modifier = Modifier.size(u.d(44)),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+            ) {
+                Text("－", fontSize = u.t(20), fontWeight = FontWeight.Bold)
+            }
+            Slider(
+                value = value,
+                onValueChange = onChange,
+                valueRange = range,
+                modifier = Modifier.weight(1f),
+                colors = SliderDefaults.colors(
+                    thumbColor = Accent,
+                    activeTrackColor = Accent,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.16f),
+                ),
+            )
+            Button(
+                onClick = onStepPlus,
+                colors = ButtonDefaults.buttonColors(containerColor = Glass, contentColor = Ink),
+                shape = CircleShape,
+                modifier = Modifier.size(u.d(44)),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+            ) {
+                Text("＋", fontSize = u.t(20), fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
 private fun Ringing(what: String) {
     val u = LocalDims.current
     Box(
@@ -889,9 +1084,9 @@ private fun Ringing(what: String) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(what, color = Ink, fontSize = u.t(48), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             Spacer(Modifier.height(u.d(28)))
-            BigButton("Stop", Hangup, Color(0xFF2A0E06)) { Assistant.stopRinging() }
+            BigButton("停止", Hangup, Color(0xFF2A0E06)) { Assistant.stopRinging() }
             Spacer(Modifier.height(u.d(16)))
-            Text("or say “Hey Muse”", color = InkSoft, fontSize = u.t(20))
+            Text("または「Hey Muse」", color = InkSoft, fontSize = u.t(20))
         }
     }
 }

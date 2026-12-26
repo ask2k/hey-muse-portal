@@ -14,10 +14,15 @@ import kotlin.concurrent.thread
  * It also says whether Muse can be heard in the room ([audible]), so the microphone can leave out
  * the Portal's own voice: half duplex, as Meta's SDK does by default.
  */
-class CallPlayer(private val rate: Int, private val level: (Float) -> Unit) {
+class CallPlayer(
+    private val rate: Int,
+    private val level: (Float) -> Unit,
+    private val initialGain: Float = 1f,
+) {
     private val queue = LinkedBlockingQueue<ByteArray>()
     @Volatile private var running = true
     @Volatile private var track: AudioTrack? = null
+    @Volatile private var gain: Float = initialGain.coerceIn(0f, 1f)
     /** Bumped by flush, so a chunk already taken off the queue is not written after it. */
     private val epoch = AtomicLong()
     /** Frames written to the track, and when audible audio is last due to finish. */
@@ -59,6 +64,11 @@ class CallPlayer(private val rate: Int, private val level: (Float) -> Unit) {
         while (playing() && System.currentTimeMillis() < deadline) Thread.sleep(40)
     }
 
+    fun setGain(g: Float) {
+        gain = g.coerceIn(0f, 1f)
+        track?.let { t -> runCatching { t.setVolume(gain) } }
+    }
+
     fun stop() {
         running = false
         queue.clear()
@@ -68,6 +78,7 @@ class CallPlayer(private val rate: Int, private val level: (Float) -> Unit) {
 
     private fun run() {
         val t = Sound.stream(rate)
+        runCatching { t.setVolume(gain) }
         track = t
         try {
             t.play()

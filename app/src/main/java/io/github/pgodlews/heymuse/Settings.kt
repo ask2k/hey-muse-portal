@@ -145,6 +145,16 @@ class Settings(context: Context) {
         get() = prefs.getInt("night_dim_level", 1).coerceIn(0, 2)
         set(v) = prefs.edit().putInt("night_dim_level", v.coerceIn(0, 2)).apply()
 
+    /** Muse voice volume multiplier (0..100%). Applied on top of master STREAM_MUSIC volume. */
+    var museVolume: Int
+        get() = prefs.getInt("muse_volume", 100).coerceIn(0, 100)
+        set(v) = prefs.edit().putInt("muse_volume", v.coerceIn(0, 100)).apply()
+
+    /** Media (future YouTube / music) volume multiplier (0..100%). Applied on top of master volume. */
+    var mediaVolume: Int
+        get() = prefs.getInt("media_volume", 100).coerceIn(0, 100)
+        set(v) = prefs.edit().putInt("media_volume", v.coerceIn(0, 100)).apply()
+
     var startOnBoot: Boolean
         get() = prefs.getBoolean("start_on_boot", true)
         set(v) = prefs.edit().putBoolean("start_on_boot", v).apply()

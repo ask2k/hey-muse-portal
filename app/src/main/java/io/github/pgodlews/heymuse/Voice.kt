@@ -87,6 +87,14 @@ class Voice(private val context: Context, private val settings: Settings) {
         }
     }
 
+    /** Updates gain on currently speaking AudioTrack from [settings.museVolume]. */
+    fun updateVolume() {
+        val vol = (settings.museVolume / 100f).coerceIn(0f, 1f)
+        synchronized(lock) {
+            current?.track?.let { t -> runCatching { t.setVolume(vol) } }
+        }
+    }
+
     private fun stopLocked(u: Utterance) {
         u.stopped = true
         u.speech?.cancel()
@@ -125,6 +133,7 @@ class Voice(private val context: Context, private val settings: Settings) {
      */
     private fun play(u: Utterance, rate: Int, level: (Float) -> Unit, produce: ((ByteArray, Int) -> Boolean) -> Unit): Boolean {
         val track = Sound.stream(rate)
+        runCatching { track.setVolume((settings.museVolume / 100f).coerceIn(0f, 1f)) }
         u.track = track
         var written = 0L
         try {
