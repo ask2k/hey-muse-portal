@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,8 +61,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import android.graphics.BitmapFactory
+import java.io.File
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -217,6 +222,30 @@ fun HomeScreen(
                 }
             }
             state.ringing?.let { Ringing(it) }
+            if (dashboard.doneToast.isNotEmpty()) {
+                LaunchedEffect(dashboard.doneToast) {
+                    delay(6_000)
+                    DashboardStore.clearDoneToast()
+                }
+                Box(
+                    Modifier.fillMaxSize().padding(bottom = u.d(128)),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    Pill("✨ ${dashboard.doneToast}", Color(0xFF102418), Good)
+                }
+            }
+            dashboard.choice?.let { choice ->
+                if (!choice.dismissed && !state.inCall && state.ringing == null && !showVolume) {
+                    ChoiceOverlay(
+                        choice = choice,
+                        onPick = { opt ->
+                            DashboardStore.dismissChoice()
+                            Assistant.ask(opt.reply)
+                        },
+                        onDismiss = { DashboardStore.dismissChoice() },
+                    )
+                }
+            }
             if (showVolume) {
                 VolumeOverlay(
                     masterVol = masterVol,
@@ -260,6 +289,22 @@ private fun DashboardContent(
 ) {
     val u = LocalDims.current
     val faceSize = minOf(areaH * 0.30f, areaW * 0.22f)
+    val busyInfo = dashboard.busyStatus
+    val isBusy = busyInfo.busy
+    var busyTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(isBusy) {
+        while (isBusy) {
+            busyTickMs = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
+    val busyElapsedText = if (isBusy && busyInfo.startedAtMs > 0L) {
+        countdown((busyTickMs - busyInfo.startedAtMs).coerceAtLeast(0L))
+    } else ""
+    val borderColor = if (isBusy) Warning.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.09f)
+    val borderWidth = if (isBusy) 2.5.dp else 1.dp
+    val cardBg = if (isBusy) Color(0x482B1E0D) else Color(0x360D0B18)
+
     Row(
         Modifier.fillMaxSize().padding(vertical = u.d(10)),
         horizontalArrangement = Arrangement.spacedBy(u.d(16)),
@@ -275,32 +320,59 @@ private fun DashboardContent(
                     .fillMaxWidth()
                     .weight(0.73f)
                     .clip(RoundedCornerShape(u.d(26)))
-                    .background(Color(0x360D0B18))
-                    .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(u.d(26)))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { Assistant.tap() }
+                    .background(cardBg)
+                    .border(borderWidth, borderColor, RoundedCornerShape(u.d(26)))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                        if (!isBusy) Assistant.tap()
+                    }
                     .padding(u.d(14)),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Face(state, avatar, myMuse, faceSize)
+                Face(state, avatar, myMuse, faceSize, busy = isBusy, busyKind = busyInfo.kind)
                 Spacer(Modifier.height(u.d(10)))
-                Text(
-                    museName(state),
-                    color = Ink,
-                    fontSize = u.t(26),
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(u.d(2)))
-                Text(
-                    idleHintJa(state, wakeWord),
-                    color = InkSoft,
-                    fontSize = u.t(15),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (isBusy) {
+                    val icon = when (busyInfo.kind) {
+                        "image", "art", "create", "make" -> "🎨"
+                        "video" -> "🎬"
+                        "search", "wait" -> "🔍"
+                        else -> "⚙"
+                    }
+                    Text(
+                        "$icon 作業中${if (busyElapsedText.isNotEmpty()) " $busyElapsedText" else ""}",
+                        color = Warning,
+                        fontSize = u.t(23),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.height(u.d(2)))
+                    Text(
+                        busyInfo.task.ifEmpty { "処理中です…しばらくお待ちください" },
+                        color = Ink,
+                        fontSize = u.t(15),
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Text(
+                        museName(state),
+                        color = Ink,
+                        fontSize = u.t(26),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(u.d(2)))
+                    Text(
+                        idleHintJa(state, wakeWord),
+                        color = InkSoft,
+                        fontSize = u.t(15),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             DashCard(
                 modifier = Modifier.fillMaxWidth().weight(0.27f),
@@ -646,22 +718,24 @@ private fun idleHintJa(state: UiState, wakeWord: Boolean): String = when (state.
 }
 
 @Composable
-private fun Face(state: UiState, avatar: Avatar?, myMuse: MyMuseAssets?, size: Dp) {
+private fun Face(state: UiState, avatar: Avatar?, myMuse: MyMuseAssets?, size: Dp, busy: Boolean = false, busyKind: String = "") {
     when {
         myMuse != null -> MyMuse(
             myMuse, state.phase, state.level, state.inCall, Modifier.size(size),
             videoCall = state.videoCall, videoWidth = state.videoWidth, videoHeight = state.videoHeight,
+            busy = busy, busyKind = busyKind,
         )
         avatar != null -> {
-            val name = when (state.phase) {
-                Phase.LISTENING -> Avatar.LISTENING
-                Phase.THINKING -> Avatar.THINKING
-                Phase.SPEAKING -> Avatar.TALKING
-                Phase.IDLE -> Avatar.IDLE
+            val name = when {
+                busy -> Avatar.THINKING
+                state.phase == Phase.LISTENING -> Avatar.LISTENING
+                state.phase == Phase.THINKING -> Avatar.THINKING
+                state.phase == Phase.SPEAKING -> Avatar.TALKING
+                else -> Avatar.IDLE
             }
             avatar.Show(name, Modifier.size(size))
         }
-        else -> Orb(state.phase, state.level, Modifier.size(size))
+        else -> Orb(if (busy) Phase.THINKING else state.phase, state.level, Modifier.size(size))
     }
 }
 
@@ -740,11 +814,31 @@ private fun TopBar(
             state.inCall -> CallPill(state)
             showDashboard -> {
                 StatusPill(state)
+                if (dashboard.busyStatus.busy) {
+                    Pill("⚙ 作業中", Warning, Warning.copy(alpha = 0.18f), dot = Warning)
+                }
                 effectBadge(activeEffect)?.let { Pill(it, InkSoft, Glass) }
             }
             else -> Clock()
         }
         Spacer(Modifier.weight(1f))
+        dashboard.choice?.let { choice ->
+            if (choice.dismissed && showDashboard) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Accent.copy(alpha = 0.22f),
+                    modifier = Modifier.clickable { DashboardStore.reopenChoice() },
+                ) {
+                    Text(
+                        "📋 選択",
+                        color = Accent,
+                        fontSize = u.t(15),
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = u.d(12), vertical = u.d(7)),
+                    )
+                }
+            }
+        }
         state.timers.take(1).forEach { t ->
             Pill("⏱ ${t.label.ifEmpty { "タイマー" }} ${countdown(t.endMs - now)}", Good, Good.copy(alpha = 0.16f))
         }
@@ -816,7 +910,25 @@ private fun CallPill(state: UiState) {
 @Composable
 fun StatusPill(state: UiState) {
     val (text, color) = statusLine(state)
-    Pill(text, Ink, Glass, dot = color)
+    val canReconnect = state.status.paired && !state.status.online && !state.status.pairing
+    val u = LocalDims.current
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = Glass,
+        modifier = if (canReconnect) Modifier.clickable { Assistant.reconnectNow() } else Modifier,
+    ) {
+        Row(Modifier.height(u.d(38)).padding(horizontal = u.d(14)), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(u.d(9)).clip(CircleShape).background(color))
+            Spacer(Modifier.size(u.d(8)))
+            Text(
+                if (canReconnect && state.status.phase != heymuse.Heymuse.PhaseConnecting) "$text (再接続)" else text,
+                color = Ink,
+                fontSize = u.t(15),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 @Composable
@@ -1069,6 +1181,93 @@ private fun VolumeSliderRow(
             ) {
                 Text("＋", fontSize = u.t(20), fontWeight = FontWeight.Bold)
             }
+        }
+    }
+}
+
+@Composable
+private fun ChoiceOverlay(
+    choice: ChoiceInfo,
+    onPick: (ChoiceOption) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val u = LocalDims.current
+    val hasImages = choice.options.any { it.localImagePath.isNotEmpty() }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.62f))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDismiss() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth(0.90f)
+                .clip(RoundedCornerShape(u.d(28)))
+                .background(Color(0xF018152B))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(u.d(28)))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
+                .padding(horizontal = u.d(26), vertical = u.d(22)),
+            verticalArrangement = Arrangement.spacedBy(u.d(16)),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(choice.title, color = Ink, fontSize = u.t(24), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.width(u.d(12)))
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(containerColor = Glass, contentColor = InkSoft),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.height(u.d(42)),
+                ) {
+                    Text("× 後で", fontSize = u.t(15))
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(u.d(14)),
+            ) {
+                choice.options.forEach { opt ->
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(u.d(22)))
+                            .background(Color(0x38FFFFFF))
+                            .border(1.dp, Accent.copy(alpha = 0.35f), RoundedCornerShape(u.d(22)))
+                            .clickable { onPick(opt) }
+                            .padding(u.d(14)),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(u.d(8)),
+                    ) {
+                        if (hasImages && opt.localImagePath.isNotEmpty()) {
+                            val bmp = remember(opt.localImagePath) {
+                                runCatching { BitmapFactory.decodeFile(opt.localImagePath) }.getOrNull()
+                            }
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = opt.label,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(u.d(220))
+                                        .clip(RoundedCornerShape(u.d(16))),
+                                )
+                            }
+                        }
+                        Text(opt.label, color = Ink, fontSize = u.t(20), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (opt.desc.isNotEmpty()) {
+                            Text(opt.desc, color = InkSoft, fontSize = u.t(15), textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            Text(
+                "タップすると選んだ内容をそのまま みゅーず に伝えます",
+                color = InkMuted,
+                fontSize = u.t(14),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

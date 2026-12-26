@@ -524,22 +524,42 @@ func (a *App) setAgentName(name string) {
 }
 
 // ReadWorkspaceFile reads a small UTF-8 text file from the paired Muse's workspace (e.g.
-// "dashboard/today.md"). It blocks; call it off the main thread.
+// "workspace/dashboard/today.md"). It blocks; call it off the main thread.
 func (a *App) ReadWorkspaceFile(path string) (string, error) {
+	b, err := a.ReadWorkspaceBytes(path, 64<<10)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// ReadWorkspaceBytes reads a binary file (e.g. choice card image) from the paired Muse's workspace,
+// up to maxBytes (capped at 4 MiB). It blocks; call it off the main thread.
+func (a *App) ReadWorkspaceBytes(path string, maxBytes int) ([]byte, error) {
 	if path == "" {
-		return "", errors.New("empty path")
+		return nil, errors.New("empty path")
+	}
+	if maxBytes <= 0 || maxBytes > 4<<20 {
+		maxBytes = 4 << 20
 	}
 	a.mu.Lock()
 	r := a.client
 	a.mu.Unlock()
 	if r == nil || r.c == nil {
-		return "", muse.ErrOffline
+		return nil, muse.ErrOffline
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	b, err := r.c.ReadFile(ctx, path, 64<<10)
-	if err != nil {
-		return "", err
+	return r.c.ReadFile(ctx, path, maxBytes)
+}
+
+// Reconnect forces an immediate reconnection attempt (skipping the backoff wait).
+func (a *App) Reconnect() {
+	a.mu.Lock()
+	r := a.client
+	if r != nil && !r.stopping {
+		r.stopping = true
+		r.stop()
 	}
-	return string(b), nil
+	a.mu.Unlock()
 }

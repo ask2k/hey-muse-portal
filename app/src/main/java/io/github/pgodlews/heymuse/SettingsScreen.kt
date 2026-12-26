@@ -544,13 +544,17 @@ private fun AdvancedPage(state: UiState, settings: Settings, two: Boolean, canOv
                 { Field("Longitude", settings.weatherLon) { settings.weatherLon = it; changed(false); DashboardStore.refreshWeather() } },
                 { Field("Muse schedule file", settings.schedulePath, placeholder = Settings.DEFAULT_SCHEDULE_PATH) { settings.schedulePath = it; changed(false); DashboardStore.refreshSchedule() } },
                 { Field("Muse usage file", settings.usagePath, placeholder = Settings.DEFAULT_USAGE_PATH) { settings.usagePath = it; changed(false); DashboardStore.refreshUsage() } },
+                { Field("Muse status file", settings.statusPath, placeholder = Settings.DEFAULT_STATUS_PATH) { settings.statusPath = it; changed(false); DashboardStore.refreshStatus() } },
+                { Field("Muse choice file", settings.choicePath, placeholder = Settings.DEFAULT_CHOICE_PATH) { settings.choicePath = it; changed(false); DashboardStore.refreshChoice() } },
                 {
-                    Row("Refresh dashboard data", "Weather, Yahoo! News, schedule & usage") {
+                    Row("Refresh dashboard data", "Weather, Yahoo! News, schedule, usage & status") {
                         SmallButton("Refresh") {
                             DashboardStore.refreshWeather()
                             DashboardStore.refreshNews()
                             DashboardStore.refreshSchedule()
                             DashboardStore.refreshUsage()
+                            DashboardStore.refreshStatus()
+                            DashboardStore.refreshChoice()
                         }
                     }
                 },

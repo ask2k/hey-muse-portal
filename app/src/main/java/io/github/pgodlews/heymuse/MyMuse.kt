@@ -53,19 +53,30 @@ class MyMuseAssets(val dir: File, val name: String, val still: File?, val clips:
 }
 
 /** Which clip shows for a moment of the conversation. */
-private fun clipFor(phase: Phase, thinkingLong: Boolean, celebrate: Boolean, clips: Map<String, File>): File? {
+private fun clipFor(
+    phase: Phase,
+    thinkingLong: Boolean,
+    celebrate: Boolean,
+    busy: Boolean,
+    busyKind: String,
+    clips: Map<String, File>,
+): File? {
     val want = when {
         celebrate -> "milestone_level_up"
+        busy && busyKind in listOf("image", "video", "make", "art", "create") -> "making_something"
+        busy && busyKind in listOf("wait", "subagent", "search") -> "waiting_for_subagents"
+        busy -> "working"
         phase == Phase.THINKING && thinkingLong -> "waiting_for_subagents"
         phase == Phase.THINKING -> "working"
         else -> "idle"
     }
-    return clips[want] ?: clips["working"].takeIf { phase == Phase.THINKING } ?: clips["idle"]
+    return clips[want] ?: clips["working"].takeIf { phase == Phase.THINKING || busy } ?: clips["idle"]
 }
 
 @Composable
 fun MyMuse(assets: MyMuseAssets, phase: Phase, level: Float, inCall: Boolean, modifier: Modifier,
-           videoCall: Boolean = false, videoWidth: Int = 0, videoHeight: Int = 0) {
+           videoCall: Boolean = false, videoWidth: Int = 0, videoHeight: Int = 0,
+           busy: Boolean = false, busyKind: String = "") {
     // A long think gets the waiting clip; a call that has just connected gets the celebration, once.
     var thinkingLong by remember { mutableStateOf(false) }
     LaunchedEffect(phase) {
@@ -83,25 +94,25 @@ fun MyMuse(assets: MyMuseAssets, phase: Phase, level: Float, inCall: Boolean, mo
             celebrate = false
         }
     }
-    val clip = clipFor(phase, thinkingLong, celebrate, assets.clips)
+    val clip = clipFor(phase, thinkingLong, celebrate, busy, busyKind, assets.clips)
 
     // Listening and speaking show as a ring and a small pulse with the voice: the clips have no mouth.
     val pulse by animateFloatAsState(
         targetValue = if (phase == Phase.SPEAKING) 1f + 0.05f * level else 1f,
         animationSpec = tween(90), label = "pulse",
     )
-    val ringColor = when (phase) {
-        Phase.LISTENING -> Accent
-        Phase.SPEAKING -> Color(0xFF7DE2A6)
-        Phase.THINKING -> Warning
-        Phase.IDLE -> Color.White.copy(alpha = 0.18f)
+    val ringColor = when {
+        phase == Phase.LISTENING -> Accent
+        phase == Phase.SPEAKING -> Color(0xFF7DE2A6)
+        phase == Phase.THINKING || busy -> Warning
+        else -> Color.White.copy(alpha = 0.18f)
     }
     val ringWidth by animateFloatAsState(
-        targetValue = when (phase) {
-            Phase.LISTENING -> 4f + 10f * level
-            Phase.SPEAKING -> 4f + 8f * level
-            Phase.THINKING -> 5f
-            Phase.IDLE -> 2f
+        targetValue = when {
+            phase == Phase.LISTENING -> 4f + 10f * level
+            phase == Phase.SPEAKING -> 4f + 8f * level
+            phase == Phase.THINKING || busy -> 5.5f
+            else -> 2f
         },
         animationSpec = tween(120), label = "ring",
     )

@@ -363,7 +363,16 @@ func (s *session) run(ctx context.Context) (outcome, error) {
 	// not ask it eighty times every round.
 	knocked := 0
 	defer func() { s.knocked = knocked }()
-	for err != nil && resp != nil && resp.StatusCode == http.StatusForbidden && knocked < s.p.knocks && ctx.Err() == nil {
+	retryableDoor := func(r *http.Response) bool {
+		if r == nil {
+			return false
+		}
+		return r.StatusCode == http.StatusForbidden ||
+			r.StatusCode == http.StatusBadGateway ||
+			r.StatusCode == http.StatusServiceUnavailable ||
+			r.StatusCode == http.StatusGatewayTimeout
+	}
+	for err != nil && retryableDoor(resp) && knocked < s.p.knocks && ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 		case <-time.After(s.p.knockEvery):
@@ -372,7 +381,11 @@ func (s *session) run(ctx context.Context) (outcome, error) {
 		ws, resp, err = dialer.DialContext(ctx, s.p.url, header)
 	}
 	if knocked > 0 {
-		s.p.log.Info("muse: the VM's door was asked again", "times", knocked, "opened", err == nil)
+		status := 0
+		if resp != nil {
+			status = resp.StatusCode
+		}
+		s.p.log.Info("muse: the VM's door was asked again", "times", knocked, "opened", err == nil, "last_status", status)
 	}
 	if err != nil {
 		defer close(s.ended)
@@ -383,6 +396,8 @@ func (s *session) run(ctx context.Context) (outcome, error) {
 			return outcomeAuthRejected, errors.New("muse: the VM refused the connection: HTTP 401")
 		case resp != nil && resp.StatusCode == http.StatusForbidden:
 			return outcomeForbidden, errors.New("muse: the VM refused the connection: HTTP 403")
+		case resp != nil:
+			return outcomeClosed, fmt.Errorf("muse: connect: HTTP %d: %w", resp.StatusCode, err)
 		}
 		return outcomeClosed, fmt.Errorf("muse: connect: %w", err)
 	}

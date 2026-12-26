@@ -60,6 +60,30 @@ data class UsageInfo(
     val updatedAtMs: Long = 0L,
 )
 
+data class BusyStatusInfo(
+    val busy: Boolean = false,
+    val task: String = "",
+    val kind: String = "",
+    val startedAtMs: Long = 0L,
+    val updatedAtMs: Long = 0L,
+)
+
+data class ChoiceOption(
+    val label: String,
+    val desc: String = "",
+    val imagePath: String = "",
+    val reply: String = "",
+    val localImagePath: String = "",
+)
+
+data class ChoiceInfo(
+    val id: String = "",
+    val title: String = "",
+    val options: List<ChoiceOption> = emptyList(),
+    val dismissed: Boolean = false,
+    val updatedAtMs: Long = 0L,
+)
+
 data class DashboardState(
     val weather: WeatherInfo? = null,
     val weatherError: String = "",
@@ -67,6 +91,9 @@ data class DashboardState(
     val battery: BatteryInfo = BatteryInfo(),
     val schedule: ScheduleInfo = ScheduleInfo(),
     val usage: UsageInfo = UsageInfo(),
+    val busyStatus: BusyStatusInfo = BusyStatusInfo(),
+    val choice: ChoiceInfo? = null,
+    val doneToast: String = "",
 )
 
 /**
@@ -79,6 +106,8 @@ object DashboardStore {
     private const val NEWS_INTERVAL_MS = 15 * 60_000L
     private const val SCHEDULE_INTERVAL_MS = 5 * 60_000L
     private const val USAGE_INTERVAL_MS = 5 * 60_000L
+    private const val STATUS_INTERVAL_MS = 15_000L
+    private const val CHOICE_INTERVAL_MS = 20_000L
 
     val NEWS_CATEGORIES = listOf("主要", "エンタメ", "スポーツ")
 
@@ -93,6 +122,9 @@ object DashboardStore {
     private var lastNewsAt = 0L
     private var lastScheduleAt = 0L
     private var lastUsageAt = 0L
+    private var lastStatusAt = 0L
+    private var lastChoiceAt = 0L
+    private var lastChoiceId = ""
 
     fun start(ctx: Context) {
         if (started) return
@@ -119,8 +151,16 @@ object DashboardStore {
                     lastUsageAt = now
                     fetchUsageNow()
                 }
+                if (now - lastStatusAt >= STATUS_INTERVAL_MS) {
+                    lastStatusAt = now
+                    fetchStatusNow()
+                }
+                if (now - lastChoiceAt >= CHOICE_INTERVAL_MS) {
+                    lastChoiceAt = now
+                    fetchChoiceNow()
+                }
                 try {
-                    Thread.sleep(15_000L)
+                    Thread.sleep(5_000L)
                 } catch (_: InterruptedException) {
                     break
                 }
@@ -156,6 +196,39 @@ object DashboardStore {
             if (delayMs > 0L) runCatching { Thread.sleep(delayMs) }
             fetchUsageNow()
         }
+    }
+
+    fun refreshStatus(delayMs: Long = 0L) {
+        if (!started) return
+        lastStatusAt = System.currentTimeMillis()
+        thread(name = "dash-status", isDaemon = true) {
+            if (delayMs > 0L) runCatching { Thread.sleep(delayMs) }
+            fetchStatusNow()
+        }
+    }
+
+    fun refreshChoice(delayMs: Long = 0L) {
+        if (!started) return
+        lastChoiceAt = System.currentTimeMillis()
+        thread(name = "dash-choice", isDaemon = true) {
+            if (delayMs > 0L) runCatching { Thread.sleep(delayMs) }
+            fetchChoiceNow()
+        }
+    }
+
+    fun dismissChoice() {
+        val cur = _state.value.choice ?: return
+        runCatching { Assistant.settings.dismissedChoiceId = cur.id }
+        _state.update { it.copy(choice = cur.copy(dismissed = true)) }
+    }
+
+    fun reopenChoice() {
+        val cur = _state.value.choice ?: return
+        _state.update { it.copy(choice = cur.copy(dismissed = false)) }
+    }
+
+    fun clearDoneToast() {
+        _state.update { it.copy(doneToast = "") }
     }
 
     private fun registerBattery() {
@@ -336,6 +409,107 @@ object DashboardStore {
             }
         } else {
             Log.d(TAG, "usage read ($path): ${result.exceptionOrNull()?.message}")
+        }
+    }
+
+    private fun extractJsonObject(raw: String): JSONObject {
+        val trimmed = raw.trim()
+        val start = trimmed.indexOf('{')
+        val end = trimmed.lastIndexOf('}')
+        val jsonStr = if (start >= 0 && end > start) trimmed.substring(start, end + 1) else trimmed
+        return JSONObject(jsonStr)
+    }
+
+    private fun fetchStatusNow() {
+        val s = runCatching { Assistant.settings }.getOrNull() ?: return
+        val path = normalizeVmPath(s.statusPath)
+        if (path.isEmpty() || !Assistant.state.value.status.online) return
+        val result = Assistant.readWorkspaceText(path)
+        if (result.isFailure) {
+            return
+        }
+        runCatching {
+            val o = extractJsonObject(result.getOrDefault(""))
+            val busy = o.optBoolean("busy", false)
+            val task = o.optString("task", "").trim()
+            val kind = o.optString("kind", "").trim().lowercase(Locale.US)
+            val rawStarted = o.optLong("started_at", 0L)
+            val startedMs = when {
+                rawStarted <= 0L -> if (busy) (_state.value.busyStatus.takeIf { it.busy }?.startedAtMs ?: System.currentTimeMillis()) else 0L
+                rawStarted < 10_000_000_000L -> rawStarted * 1000L // seconds -> ms
+                else -> rawStarted
+            }
+            val prevBusy = _state.value.busyStatus.busy
+            val info = BusyStatusInfo(busy, task, kind, startedMs, System.currentTimeMillis())
+            _state.update { it.copy(busyStatus = info) }
+            if (prevBusy && !busy) {
+                Log.i(TAG, "busy finished -> notify & refresh choice/schedule/usage")
+                runCatching { Sound.play(appContext, R.raw.wake_chime) }
+                _state.update { it.copy(doneToast = "お待たせ！処理が完了しました") }
+                refreshChoice(delayMs = 800L)
+                refreshSchedule(delayMs = 1200L)
+                refreshUsage(delayMs = 1800L)
+            } else if (busy && !prevBusy) {
+                Log.i(TAG, "busy started: $task (kind=$kind)")
+            }
+        }.onFailure { e ->
+            Log.w(TAG, "status parse failed ($path): ${e.message}")
+        }
+    }
+
+    private fun fetchChoiceNow() {
+        val s = runCatching { Assistant.settings }.getOrNull() ?: return
+        val path = normalizeVmPath(s.choicePath)
+        if (path.isEmpty() || !Assistant.state.value.status.online) return
+        val result = Assistant.readWorkspaceText(path)
+        if (result.isFailure) return
+        runCatching {
+            val o = extractJsonObject(result.getOrDefault(""))
+            val arr = o.optJSONArray("options") ?: return@runCatching
+            if (arr.length() == 0) return@runCatching
+            val id = o.optString("id", "").ifBlank {
+                o.optString("title", "") + ":" + arr.length() + ":" + arr.optJSONObject(0)?.optString("label", "")
+            }
+            if (id == lastChoiceId && _state.value.choice != null) return@runCatching
+            val title = o.optString("title", "どちらがいいですか？")
+            val cacheDir = java.io.File(appContext.cacheDir, "choice_imgs").apply { mkdirs() }
+            val opts = mutableListOf<ChoiceOption>()
+            for (i in 0 until minOf(arr.length(), 4)) {
+                val item = arr.optJSONObject(i) ?: continue
+                val label = item.optString("label", "").trim()
+                if (label.isEmpty()) continue
+                val desc = item.optString("desc", "").trim()
+                val reply = item.optString("reply", label).trim().ifEmpty { label }
+                val imgPath = item.optString("image", "").trim()
+                var localPath = ""
+                if (imgPath.isNotEmpty()) {
+                    val normImg = normalizeVmPath(imgPath)
+                    val imgRes = Assistant.readWorkspaceBytes(normImg, 2 shl 20)
+                    if (imgRes.isSuccess) {
+                        val bytes = imgRes.getOrNull()
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            val ext = normImg.substringAfterLast('.', "png").lowercase(Locale.US)
+                                .takeIf { it in listOf("png", "jpg", "jpeg", "webp") } ?: "png"
+                            val safeName = "opt_${id.hashCode()}_$i.$ext"
+                            val f = java.io.File(cacheDir, safeName)
+                            f.writeBytes(bytes)
+                            localPath = f.absolutePath
+                        }
+                    } else {
+                        Log.w(TAG, "choice image read failed ($normImg): ${imgRes.exceptionOrNull()?.message}")
+                    }
+                }
+                opts += ChoiceOption(label, desc, imgPath, reply, localPath)
+            }
+            if (opts.isEmpty()) return@runCatching
+            lastChoiceId = id
+            val dismissed = (s.dismissedChoiceId == id)
+            _state.update {
+                it.copy(choice = ChoiceInfo(id, title, opts, dismissed, System.currentTimeMillis()))
+            }
+            Log.i(TAG, "choice updated: id=$id title=$title options=${opts.size} dismissed=$dismissed")
+        }.onFailure { e ->
+            Log.w(TAG, "choice parse failed ($path): ${e.message}")
         }
     }
 

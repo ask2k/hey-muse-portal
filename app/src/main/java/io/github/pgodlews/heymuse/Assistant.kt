@@ -204,6 +204,19 @@ object Assistant {
         return runCatching { core.readWorkspaceFile(path) }
     }
 
+    /** Reads a binary file (e.g. choice card image) from Muse's workspace (off the main thread). */
+    fun readWorkspaceBytes(path: String, maxBytes: Int = 2 shl 20): Result<ByteArray> {
+        val core = app ?: return Result.failure(IllegalStateException("offline"))
+        return runCatching { core.readWorkspaceBytes(path, maxBytes.toLong()) }
+    }
+
+    /** Forces an immediate reconnection attempt to Muse without waiting for backoff. */
+    fun reconnectNow() {
+        val core = app ?: return
+        Log.i(TAG, "manual reconnect requested")
+        thread(name = "muse-reconnect") { runCatching { core.reconnect() } }
+    }
+
     /**
      * Takes a pairing made elsewhere (hey-muse's musepair, on a computer with Bluetooth), pushed to
      * the app's external files as muse.json: for a Portal whose own Bluetooth cannot advertise. The
@@ -506,6 +519,8 @@ object Assistant {
         _state.update { it.copy(phase = Phase.IDLE, level = 0f) }
         DashboardStore.refreshSchedule(delayMs = 4000L)
         DashboardStore.refreshUsage(delayMs = 4500L)
+        DashboardStore.refreshStatus(delayMs = 1500L)
+        DashboardStore.refreshChoice(delayMs = 2500L)
     }
 
     /** Says why something cannot be done, and shows it. Uses bundled Japanese voice when [rawRes] is given. */
@@ -819,6 +834,8 @@ object Assistant {
                 if (s.online && !wasOnline) {
                     DashboardStore.refreshSchedule(delayMs = 1500L)
                     DashboardStore.refreshUsage(delayMs = 2000L)
+                    DashboardStore.refreshStatus(delayMs = 1200L)
+                    DashboardStore.refreshChoice(delayMs = 2500L)
                 }
                 // The owner's avatar: fetched once online, and again every few hours.
                 if (s.online && settings.myMuse && System.currentTimeMillis() - avatarSyncedAt > AVATAR_EVERY_MS) {

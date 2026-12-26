@@ -122,6 +122,21 @@ class Settings(context: Context) {
         get() = prefs.getString("usage_path", DEFAULT_USAGE_PATH) ?: DEFAULT_USAGE_PATH
         set(v) = prefs.edit().putString("usage_path", v.trim()).apply()
 
+    /** Workspace file path on Muse for busy status JSON. */
+    var statusPath: String
+        get() = prefs.getString("status_path", DEFAULT_STATUS_PATH) ?: DEFAULT_STATUS_PATH
+        set(v) = prefs.edit().putString("status_path", v.trim()).apply()
+
+    /** Workspace file path on Muse for visual/text choice card JSON. */
+    var choicePath: String
+        get() = prefs.getString("choice_path", DEFAULT_CHOICE_PATH) ?: DEFAULT_CHOICE_PATH
+        set(v) = prefs.edit().putString("choice_path", v.trim()).apply()
+
+    /** Last choice card id that was answered or dismissed. */
+    var dismissedChoiceId: String
+        get() = prefs.getString("dismissed_choice_id", "") ?: ""
+        set(v) = prefs.edit().putString("dismissed_choice_id", v).apply()
+
     /** auto, clear, rain, snow, wind, sakura, leaves, off */
     var weatherEffectMode: String
         get() = prefs.getString("weather_effect_mode", "auto") ?: "auto"
@@ -181,6 +196,8 @@ class Settings(context: Context) {
         const val BUILT_IN = "builtin"
         const val DEFAULT_SCHEDULE_PATH = "workspace/dashboard/today.md"
         const val DEFAULT_USAGE_PATH = "workspace/dashboard/usage.json"
+        const val DEFAULT_STATUS_PATH = "workspace/dashboard/status.json"
+        const val DEFAULT_CHOICE_PATH = "workspace/dashboard/choice.json"
 
         fun isMeePet(): Boolean =
             Build.MODEL.equals("MeePet", ignoreCase = true) || Build.DEVICE.equals("MeePet", ignoreCase = true)
