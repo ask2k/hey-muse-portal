@@ -328,12 +328,12 @@ private fun MainPage(state: UiState, settings: Settings, two: Boolean, changed: 
         },
         right = {
             SectionTitle("Listening")
-            val levels = listOf(0.5f, 0.75f, 0.9f, 1.0f)
+            val levels = listOf(0.5f, 0.7f, 0.85f, 1.0f)
             val level = levels.indices.minBy { kotlin.math.abs(levels[it] - settings.sensitivity) }
             Card(listOf(
                 { ToggleRow("“Hey Muse”", "Wake word, heard on this Portal", settings.wakeWord) { settings.wakeWord = it; changed(false) } },
                 {
-                    ChoiceBlock("How easily it wakes", "MeePet recommends Max (1.0)") {
+                    ChoiceBlock("How easily it wakes", "Normal=0.99 / More=0.81 / High=0.68 / Max=0.55") {
                         Segmented(listOf("Normal", "More", "High", "Max"), level) { i -> settings.sensitivity = levels[i]; changed(false) }
                     }
                 },

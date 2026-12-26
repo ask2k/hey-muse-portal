@@ -114,7 +114,7 @@ object Assistant {
     private const val CALL_RETRY_MS = 10 * 60_000L
     private const val AVATAR_EVERY_MS = 6 * 3600_000L
     private const val SILENCE_SHOWN_MS = 2500L
-    private const val VIDEO_IDLE_MS = 45_000L
+    private const val VIDEO_IDLE_MS = 20_000L
     private val main = Handler(Looper.getMainLooper())
 
     private val _state = MutableStateFlow(UiState())
@@ -856,7 +856,20 @@ object Assistant {
         }
 
         override fun onCallHeard(call: Long, text: String) {
-            main.post { if (ourCall(call)) _state.update { it.copy(heard = text, answer = "") } }
+            main.post {
+                if (!ourCall(call)) return@post
+                _state.update { it.copy(heard = text, answer = "") }
+                if (isEndCallPhrase(text)) {
+                    Log.i(TAG, "end-call phrase heard: $text")
+                    hangUp()
+                }
+            }
+        }
+
+        private fun isEndCallPhrase(text: String): Boolean {
+            val t = text.trim().lowercase().replace(Regex("[\\s、。!！?？]"), "")
+            val keywords = listOf("会話終了", "会話を終了", "会話終わり", "会話を終わ", "終了して", "通話終了", "バイバイ", "ばいばい", "おやすみ", "もう大丈夫", "goodbye", "bye")
+            return keywords.any { t.contains(it) }
         }
 
         override fun onCallSaid(call: Long, text: String) {

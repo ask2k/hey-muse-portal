@@ -260,7 +260,7 @@ func TestSensitivityMapsAroundTheTrainedCutoff(t *testing.T) {
 	if !(cutoffFor(1) < cutoffFor(0.5) && cutoffFor(0.5) < cutoffFor(0)) {
 		t.Fatal("not monotonic")
 	}
-	if c := cutoffFor(1); c < 0.79 || c > 0.81 {
+	if c := cutoffFor(1); c < 0.54 || c > 0.56 {
 		t.Fatalf("1 -> %v", c)
 	}
 }

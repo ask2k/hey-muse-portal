@@ -54,12 +54,12 @@ func NewEars(dir string, sensitivity float64) (*Ears, error) {
 	return &Ears{wake: w}, nil
 }
 
-// cutoffFor maps a sensitivity onto the model's cutoff: 0.5 is the trained cutoff, 1 is 0.80, and 0
-// is 0.999.
+// cutoffFor maps a sensitivity onto the model's cutoff: 0.5 is the trained cutoff (0.99), 1 is 0.55
+// (more forgiving for non-native pronunciation), and 0 is 0.999.
 func cutoffFor(sensitivity float64) float64 {
 	s := math.Min(math.Max(sensitivity, 0), 1)
 	if s >= 0.5 {
-		return wake.DefaultCutoff - (s-0.5)*2*(wake.DefaultCutoff-0.80)
+		return wake.DefaultCutoff - (s-0.5)*2*(wake.DefaultCutoff-0.55)
 	}
 	return wake.DefaultCutoff + (0.5-s)*2*(0.999-wake.DefaultCutoff)
 }
