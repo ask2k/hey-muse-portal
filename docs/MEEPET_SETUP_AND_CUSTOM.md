@@ -16,7 +16,9 @@
 | Muse クライアント | `io.github.pgodlews.heymuse`（`ask2k/hey-muse-portal` の Actions ビルド） |
 | 電源運用 | **純正 AC アダプター（5V/3A 等）常時接続**（PC USB 給電は放電する） |
 | Muse 連携ファイル | `workspace/dashboard/today.md`（予定・記憶）<br>`workspace/dashboard/usage.json`（トークン利用状況） |
-| 音声・ウェイクワード | `sensitivity = 1.0`（しきい値 `0.80`） / `mic_gain = 1.0` / `voice_processing = false` |
+| 音声・ウェイクワード | `sensitivity = 1.0`（しきい値 **`0.55`**） / `mic_gain = 1.0` / `voice_processing = false`<br>※少し長めに「みゅーーず」と呼びかけると反応しやすい |
+| 音量調整 | マスター（`STREAM_MUSIC`: `0〜15`）＋ ミューズ音声（`0〜100%`）＋ メディア音声（`0〜100%`） |
+| 天気データ | **気象庁公式（静岡県東部 `220000`/`220030`）＋ Open-Meteo ハイブリッド**（時々・一時・のち対応、風速 `m/s`） |
 | オフライン案内音声 | Microsoft Haruka（ja-JP, 16kHz 16-bit mono PCM）を `res/raw/` に同梱 |
 
 ---
@@ -128,6 +130,9 @@ gh run download <RUN_ID> -R ask2k/hey-muse-portal -D .\apk_out
 2. `64e97d4`（Run `#51827092723`）: 常時表示ダッシュボード第1弾＋清水町天気＋Yahoo!ニュース＋Muse 予定＋天気・季節エフェクト
 3. `cc1ac6f`（Run `#51832803324`）: 添付レイアウト案反映（トークン利用状況・3行ニュース・風速 `m/s`）＋夜間減光＋Haruka 日本語オフライン音声
 4. `300c5ac`: Muse ワークスペースパスを `workspace/dashboard/...` 基準に正規化
+5. `6c03e16`（Run `#51880864844`）: 天気予報を気象庁公式 API ＋ Open-Meteo のハイブリッド化（時々・一時・のち・補足文表示に対応）
+6. `338dd39`（Run `#51882906940`）: ウェイクワードしきい値を `0.55` まで拡張・ビデオ通話無言タイムアウト 20 秒化・終了フレーズ検知を追加
+7. `5855038`（Run `#51885129284`）: ホーム画面の音量調整（マスター・ミューズ・メディア分離）と通話／ホーム UI の日本語化を追加
 
 ---
 
@@ -136,15 +141,18 @@ gh run download <RUN_ID> -R ask2k/hey-muse-portal -D .\apk_out
 | ファイル | 主な変更内容 |
 | :--- | :--- |
 | `core/heymuse/heymuse.go` | Muse VM のテキストファイルを読む `ReadWorkspaceFile(path)` を追加 |
-| `app/src/main/java/io/github/pgodlews/heymuse/DashboardData.kt` | 天気（Open-Meteo、清水町、`m/s` 風速）、Yahoo!ニュース RSS 3ジャンル（主要・エンタメ・スポーツ）、バッテリー状態、Muse `today.md` / `usage.json` 取得とパス正規化 |
+| `core/heymuse/audio.go` | `cutoffFor()` の上限を `0.55` まで拡張（`Normal=0.99 / More=0.81 / High=0.68 / Max=0.55`） |
+| `app/src/main/java/io/github/pgodlews/heymuse/DashboardData.kt` | 天気（**気象庁公式＋Open-Meteo ハイブリッド**、清水町、`m/s` 風速、時々/一時/のち対応）、Yahoo!ニュース RSS 3ジャンル（主要・エンタメ・スポーツ）、バッテリー状態、Muse `today.md` / `usage.json` 取得とパス正規化 |
 | `app/src/main/java/io/github/pgodlews/heymuse/WeatherEffects.kt` | 天気・季節・風速連動アニメーション（雨・雷雨・雪・からっ風・桜・紅葉・星空） |
-| `app/src/main/java/io/github/pgodlews/heymuse/HomeScreen.kt` | 新レイアウト実装（左: みゅーず＋トークン利用状況 / 右: 時計・天気・今後1週間の予定 / 下: ニュース3行）、夜間減光オーバーレイ、バッテリー・夜間・天気バッジ |
+| `app/src/main/java/io/github/pgodlews/heymuse/HomeScreen.kt` | 新レイアウト実装（左: みゅーず＋トークン利用状況 / 右: 時計・天気・今後1週間の予定 / 下: ニュース3行）、夜間減光オーバーレイ、バッテリー・夜間・天気バッジ、**右上音量ボタン＋3系統音量ポップアップ**、**通話・ホーム UI 日本語化**（`会話終了` など） |
 | `app/src/main/java/io/github/pgodlews/heymuse/MainActivity.kt` | ダッシュボード常時表示（10秒自動バックグラウンド解除）、夜間減光（ハードウェア輝度＋黒ベール、タップで15秒一時復帰） |
-| `app/src/main/java/io/github/pgodlews/heymuse/Settings.kt` | MeePet デフォルト `sensitivity=1.0`, `mic_gain=1.0`、天気座標・予定/使用量パス・エフェクト・夜間減光設定 |
-| `app/src/main/java/io/github/pgodlews/heymuse/SettingsScreen.kt` | 感度 `High/Max(1.0)`、Mic gain（`1x〜8x`）、Dashboard mode、エフェクト手動切替、夜間減光設定、各種パス＆手動更新ボタン |
+| `app/src/main/java/io/github/pgodlews/heymuse/Settings.kt` | MeePet デフォルト `sensitivity=1.0`, `mic_gain=1.0`、天気座標・気象庁コード（`220000`/`220030`）・予定/使用量パス・エフェクト・夜間減光・`museVolume`/`mediaVolume` 設定 |
+| `app/src/main/java/io/github/pgodlews/heymuse/SettingsScreen.kt` | 感度 `Normal/More/High/Max`、Mic gain（`1x〜8x`）、Dashboard mode、エフェクト手動切替、夜間減光設定、各種パス＆手動更新ボタン |
+| `app/src/main/java/io/github/pgodlews/heymuse/Sound.kt` | 本体スピーカー全体音量（`STREAM_MUSIC` `0〜15`）の取得・設定関数を追加 |
+| `app/src/main/java/io/github/pgodlews/heymuse/CallPlayer.kt` | 通話再生 `AudioTrack` への `museVolume` リアルタイム反映 |
 | `app/src/main/java/io/github/pgodlews/heymuse/Mic.kt` | ソフトリミッター付きソフトウェアゲイン（`applyGain`）＋ピーク dB ログ |
-| `app/src/main/java/io/github/pgodlews/heymuse/Voice.kt` | 同梱 PCM を再生する `sayRawPcm()` を追加 |
-| `app/src/main/java/io/github/pgodlews/heymuse/Assistant.kt` | ワークスペース読取ブリッジ、会話終了後の予定・利用状況自動更新、エラー案内を日本語化＋Haruka 音声再生 |
+| `app/src/main/java/io/github/pgodlews/heymuse/Voice.kt` | 同梱 PCM を再生する `sayRawPcm()` と `museVolume` リアルタイム反映を追加 |
+| `app/src/main/java/io/github/pgodlews/heymuse/Assistant.kt` | ワークスペース読取ブリッジ、会話終了後の予定・利用状況自動更新、エラー案内日本語化＋Haruka 音声、`VIDEO_IDLE_MS=20_000L`、終了フレーズ検知（音声通話モード時）、`applyMuseVolume()` |
 | `app/src/main/res/raw/err_*.pcm` | Haruka 日本語音声（`err_offline.pcm`, `err_pairing.pcm`, `err_unpaired.pcm`） |
 
 ### Muse 側へ指示しているデータ形式
@@ -161,7 +169,8 @@ gh run download <RUN_ID> -R ask2k/hey-muse-portal -D .\apk_out
   ```
 
 ### 主な動作パラメータ
-- **Live conversation / Video call 時の無言自動終了**: **45秒**（`Assistant.kt` の `VIDEO_IDLE_MS = 45_000L`）
+- **Live conversation / Video call 時の無言自動終了**: **20秒**（`Assistant.kt` の `VIDEO_IDLE_MS = 20_000L`）
+- **音声通話モード（Video calls OFF）の終了フレーズ**: 「会話終了」「終了して」「通話終了」「バイバイ」「おやすみ」「もう大丈夫」等
 - **1問1答モード（Live conversation OFF）**: 無発話打ち切り 6秒 / 話し終わり判定 1秒 / 最大録音 60秒
 - **データ更新間隔**: 天気 20分 / ニュース 15分 / 予定・トークン 5分（＋オンライン復帰時・会話終了直後・カードタップ時）
 - **夜間減光デフォルト**: 23:00〜06:00（標準の暗さ、タップ/会話/設定時は復帰）
@@ -182,6 +191,8 @@ gh run download <RUN_ID> -R ask2k/hey-muse-portal -D .\apk_out
 | `git push` 時にブラウザが `127.0.0.1` 接続拒否 | Windows の Git 認証リダイレクトが失敗 | `gh auth login -h github.com -p https -w`（ワンタイムコード認証）で解決 |
 | `adb install -r` が `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | 本家 Actions ビルドと自作 Fork ビルドで debug 署名が異なる | `run-as` で `muse.json` と `settings.xml` を退避 → uninstall → install → 復元 |
 | `today.md` / `usage.json` が `HTTP 404` | `/fs/raw/` は絶対パス `/home/hatch/...` ではなくホーム相対パス `workspace/dashboard/...` が必要 | パスを `workspace/dashboard/...` に修正し、コード側でも自動正規化を追加 |
+| 天気が実際（小雨）と異なり「快晴」と出た | Open-Meteo の数値予報モデルが局地的なしぐれを取りこぼし、降水確率も 1 日の最大値表示だった | **気象庁公式 API（静岡県東部）＋ Open-Meteo ハイブリッド** に変更（「曇時々晴」「所により雪か雨」など） |
+| 「会話終了」と言っても待ち受けに戻らない | デフォルトのビデオ通話（SRTP）は認識テキスト（`onCallHeard`）も終了合図（`onCallStop`）もアプリへ飛んでこない仕様 | ビデオ通話の無言終了を **20秒** に短縮＋音声通話モード（Video calls OFF）向けの **終了フレーズ検知** を追加 |
 
 ---
 
