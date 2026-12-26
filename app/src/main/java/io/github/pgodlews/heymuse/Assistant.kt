@@ -510,9 +510,79 @@ object Assistant {
         if (phase == Phase.LISTENING) toIdle()
     }
 
+    // Pending reminder announcement (Option A: safe announce after any active call/turn ends).
+    private var pendingReminderLabel: String? = null
+    private var reminderSpeaking = false
+    private val reminderTimeout = Runnable {
+        if (reminderSpeaking && phase == Phase.THINKING) {
+            Log.w(TAG, "reminder voice timed out; falling back to ringer")
+            reminderSpeaking = false
+            ringer?.start()
+            toIdle()
+        }
+    }
+
+    private fun isReminderLabel(label: String): Boolean {
+        val t = label.trim()
+        if (t.isEmpty()) return false
+        val normalized = t.lowercase()
+        if (normalized == "timer" || normalized == "alarm" || normalized == "タイマー" || normalized == "アラーム") {
+            return false
+        }
+        // Generic duration-only labels like "3分タイマー", "10 minute timer", "5分" stay as ring-only timers.
+        if (Regex("""^\d+\s*(秒|分|時間|sec|secs|second|seconds|min|mins|minute|minutes|hr|hrs|hour|hours)?\s*(タイマー|timer)?$""").matches(normalized)) {
+            return false
+        }
+        return true
+    }
+
+    private fun speakReminder(label: String) {
+        val status = _state.value.status
+        val core = app
+        if (!status.online || core == null) {
+            Log.i(TAG, "reminder offline; falling back to ringer: $label")
+            reminderSpeaking = false
+            ringer?.start()
+            _state.update { it.copy(ringing = "🔔 $label") }
+            return
+        }
+        Log.i(TAG, "speaking reminder via Muse: $label")
+        reminderSpeaking = true
+        main.removeCallbacks(reminderTimeout)
+        main.postDelayed(reminderTimeout, 12_000L)
+        AudioFocus.request()
+        newTurn()
+        phase = Phase.THINKING
+        _state.update {
+            it.copy(
+                phase = Phase.THINKING,
+                ringing = "🔔 $label",
+                heard = "🔔 $label",
+                answer = "",
+                answerIsProblem = false,
+            )
+        }
+        val prompt = "今「$label」のリマインダー（アラーム）の時間です。ユーザーに短く1〜2文で、優しく声でお知らせしてください。"
+        thread {
+            val id = core.askText(prompt)
+            main.post { asked(id) }
+        }
+    }
+
     private fun toIdle() {
         phase = Phase.IDLE
         resetWake.set(true)
+        if (reminderSpeaking) {
+            reminderSpeaking = false
+            main.removeCallbacks(reminderTimeout)
+        }
+        val pending = pendingReminderLabel
+        if (pending != null && !calling) {
+            pendingReminderLabel = null
+            _state.update { it.copy(phase = Phase.IDLE, level = 0f) }
+            speakReminder(pending)
+            return
+        }
         if (ringer?.ringing != true) {
             AudioFocus.abandon()
         }
@@ -684,7 +754,7 @@ object Assistant {
     // ---- Muse's own voice outside a call ----
 
     /** Plays an answer in Muse's own voice, or says it in the Portal's voice if it will not play. */
-    private fun playAnswer(text: String, mp3: ByteArray) {
+    private fun playAnswer(text: String, mp3: ByteArray, allowFollowUp: Boolean = true) {
         stopAnswerAudio()
         val file = File(context.cacheDir, "answer.mp3")
         val ok = runCatching {
@@ -702,7 +772,7 @@ object Assistant {
                     if (answerPlayer === mp) answerPlayer = null
                     main.post {
                         if (phase != Phase.SPEAKING) return@post
-                        if (text.trimEnd().endsWith("?")) listen() else toIdle()
+                        if (allowFollowUp && text.trimEnd().endsWith("?")) listen() else toIdle()
                     }
                 }
                 prepare()
@@ -711,7 +781,7 @@ object Assistant {
         }
         if (ok.isFailure) {
             Log.w(TAG, "Muse's voice did not play, so the Portal says it", ok.exceptionOrNull())
-            say(text, again = true)
+            say(text, again = allowFollowUp)
         }
     }
 
@@ -721,7 +791,7 @@ object Assistant {
     }
 
     private fun onWake() {
-        if (ringer?.ringing == true) {
+        if (ringer?.ringing == true || _state.value.ringing != null) {
             stopRinging()
             return
         }
@@ -746,6 +816,18 @@ object Assistant {
     }
 
     fun stopRinging() {
+        pendingReminderLabel = null
+        main.removeCallbacks(reminderTimeout)
+        if (reminderSpeaking) {
+            reminderSpeaking = false
+            voice?.stop()
+            stopAnswerAudio()
+            if (phase == Phase.THINKING || phase == Phase.SPEAKING) {
+                phase = Phase.IDLE
+                resetWake.set(true)
+                _state.update { it.copy(phase = Phase.IDLE, level = 0f) }
+            }
+        }
         ringer?.stop()
         if (phase == Phase.IDLE) AudioFocus.abandon()
         _state.update { it.copy(ringing = null) }
@@ -852,18 +934,20 @@ object Assistant {
         override fun onAnswer(turn: Long, text: String) {
             main.post {
                 if (!ours(turn)) return@post
+                main.removeCallbacks(reminderTimeout)
                 phase = Phase.SPEAKING
                 _state.update { it.copy(phase = Phase.SPEAKING, answer = text, answerIsProblem = false) }
-                say(text, again = true)
+                say(text, again = !reminderSpeaking)
             }
         }
 
         override fun onAnswerAudio(turn: Long, text: String, mp3: ByteArray) {
             main.post {
                 if (!ours(turn)) return@post
+                main.removeCallbacks(reminderTimeout)
                 phase = Phase.SPEAKING
                 _state.update { it.copy(phase = Phase.SPEAKING, answer = text, answerIsProblem = false) }
-                playAnswer(text, mp3)
+                playAnswer(text, mp3, allowFollowUp = !reminderSpeaking)
             }
         }
 
@@ -943,7 +1027,18 @@ object Assistant {
         }
 
         override fun onTurnFailed(turn: Long, reason: String) {
-            main.post { if (ours(turn)) problem(reason) }
+            main.post {
+                if (!ours(turn)) return@post
+                if (reminderSpeaking) {
+                    main.removeCallbacks(reminderTimeout)
+                    reminderSpeaking = false
+                    Log.w(TAG, "reminder turn failed ($reason); falling back to ringer")
+                    ringer?.start()
+                    toIdle()
+                    return@post
+                }
+                problem(reason)
+            }
         }
 
         override fun onTurnEnded(turn: Long) {
@@ -958,11 +1053,26 @@ object Assistant {
         override fun volume(): Long = Sound.volume(context, Heymuse.VolumeSteps.toInt()).toLong()
 
         override fun ring(kind: String, label: String) {
-            val what = (if (kind == "alarm") "Alarm" else "Timer") + if (label.isNotEmpty()) ": $label" else ""
+            val clean = label.trim()
+            val base = if (kind == "alarm") "アラーム" else "タイマー"
+            val isReminder = isReminderLabel(clean)
+            val what = if (isReminder) "🔔 $clean" else if (clean.isNotEmpty()) "$base: $clean" else base
             main.post {
-                ringer?.start()
-                _state.update { it.copy(ringing = what) }
                 bringToFront()
+                if (!isReminder) {
+                    ringer?.start()
+                    _state.update { it.copy(ringing = what) }
+                    return@post
+                }
+                // Reminder: chime + popup immediately. Speak via Muse now if idle, else queue safely for after the call/turn (Option A).
+                Sound.play(context, R.raw.wake_chime)
+                _state.update { it.copy(ringing = what) }
+                if (!calling && phase == Phase.IDLE) {
+                    speakReminder(clean)
+                } else {
+                    Log.i(TAG, "reminder queued until call/turn ends: $clean")
+                    pendingReminderLabel = clean
+                }
             }
         }
 

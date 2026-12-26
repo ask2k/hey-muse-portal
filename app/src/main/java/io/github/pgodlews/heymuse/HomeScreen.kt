@@ -221,7 +221,7 @@ fun HomeScreen(
                     BottomBar(state)
                 }
             }
-            state.ringing?.let { Ringing(it) }
+            state.ringing?.let { Ringing(it, state.phase, state.inCall, state.answer, state.heard) }
             if (dashboard.doneToast.isNotEmpty()) {
                 LaunchedEffect(dashboard.doneToast) {
                     delay(6_000)
@@ -1290,17 +1290,32 @@ private fun decodeSampledBitmap(path: String, maxDim: Int): android.graphics.Bit
 }.getOrNull()
 
 @Composable
-private fun Ringing(what: String) {
+private fun Ringing(what: String, phase: Phase, inCall: Boolean, answer: String, heard: String) {
     val u = LocalDims.current
+    val isReminder = what.startsWith("🔔")
+    val subText = when {
+        !isReminder -> ""
+        inCall -> "会話が終わったら、みゅーずが声でお知らせします"
+        heard == what && answer.isNotBlank() -> answer
+        heard == what && phase == Phase.THINKING -> "みゅーずがお知らせを準備中…"
+        else -> ""
+    }
     Box(
         Modifier.fillMaxSize().background(Night.copy(alpha = 0.94f))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { Assistant.stopRinging() },
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.padding(horizontal = u.d(48)),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(what, color = Ink, fontSize = u.t(48), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            if (subText.isNotBlank()) {
+                Spacer(Modifier.height(u.d(14)))
+                Text(subText, color = InkSoft, fontSize = u.t(24), textAlign = TextAlign.Center, lineHeight = u.t(32))
+            }
             Spacer(Modifier.height(u.d(28)))
-            BigButton("停止", Hangup, Color(0xFF2A0E06)) { Assistant.stopRinging() }
+            BigButton(if (isReminder) "閉じる" else "停止", Hangup, Color(0xFF2A0E06)) { Assistant.stopRinging() }
             Spacer(Modifier.height(u.d(16)))
             Text("または「Hey Muse」", color = InkSoft, fontSize = u.t(20))
         }
