@@ -235,7 +235,7 @@ fun HomeScreen(
                 }
             }
             dashboard.choice?.let { choice ->
-                if (!choice.dismissed && !state.inCall && state.ringing == null && !showVolume) {
+                if (!choice.dismissed && state.ringing == null && !showVolume) {
                     ChoiceOverlay(
                         choice = choice,
                         onPick = { opt ->
@@ -811,7 +811,13 @@ private fun TopBar(
         horizontalArrangement = Arrangement.spacedBy(u.d(10)),
     ) {
         when {
-            state.inCall -> CallPill(state)
+            state.inCall -> {
+                CallPill(state)
+                if (dashboard.busyStatus.busy) {
+                    val busyLabel = dashboard.busyStatus.task.ifEmpty { "作業中" }
+                    Pill("⚙ $busyLabel", Warning, Warning.copy(alpha = 0.20f), dot = Warning)
+                }
+            }
             showDashboard -> {
                 StatusPill(state)
                 if (dashboard.busyStatus.busy) {
@@ -823,7 +829,7 @@ private fun TopBar(
         }
         Spacer(Modifier.weight(1f))
         dashboard.choice?.let { choice ->
-            if (choice.dismissed && showDashboard) {
+            if (choice.dismissed) {
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = Accent.copy(alpha = 0.22f),
@@ -1240,17 +1246,18 @@ private fun ChoiceOverlay(
                     ) {
                         if (hasImages && opt.localImagePath.isNotEmpty()) {
                             val bmp = remember(opt.localImagePath) {
-                                runCatching { BitmapFactory.decodeFile(opt.localImagePath) }.getOrNull()
+                                decodeSampledBitmap(opt.localImagePath, maxDim = 720)
                             }
                             if (bmp != null) {
                                 Image(
                                     bitmap = bmp.asImageBitmap(),
                                     contentDescription = opt.label,
-                                    contentScale = ContentScale.Crop,
+                                    contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(u.d(220))
-                                        .clip(RoundedCornerShape(u.d(16))),
+                                        .height(u.d(240))
+                                        .clip(RoundedCornerShape(u.d(16)))
+                                        .background(Color(0x22000000)),
                                 )
                             }
                         }
@@ -1271,6 +1278,16 @@ private fun ChoiceOverlay(
         }
     }
 }
+
+private fun decodeSampledBitmap(path: String, maxDim: Int): android.graphics.Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    var sample = 1
+    while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
+        sample *= 2
+    }
+    BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+}.getOrNull()
 
 @Composable
 private fun Ringing(what: String) {

@@ -484,7 +484,7 @@ object DashboardStore {
                 var localPath = ""
                 if (imgPath.isNotEmpty()) {
                     val normImg = normalizeVmPath(imgPath)
-                    val imgRes = Assistant.readWorkspaceBytes(normImg, 2 shl 20)
+                    val imgRes = Assistant.readWorkspaceBytes(normImg, 12 shl 20)
                     if (imgRes.isSuccess) {
                         val bytes = imgRes.getOrNull()
                         if (bytes != null && bytes.isNotEmpty()) {
@@ -494,6 +494,7 @@ object DashboardStore {
                             val f = java.io.File(cacheDir, safeName)
                             f.writeBytes(bytes)
                             localPath = f.absolutePath
+                            Log.i(TAG, "choice image saved: $safeName (${bytes.size} bytes)")
                         }
                     } else {
                         Log.w(TAG, "choice image read failed ($normImg): ${imgRes.exceptionOrNull()?.message}")

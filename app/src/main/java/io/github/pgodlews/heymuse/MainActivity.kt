@@ -137,6 +137,9 @@ class MainActivity : ComponentActivity() {
                         },
                     )
                 } else {
+                    if (Assistant.settings.dashboardMode) {
+                        BackHandler { /* Stay on always-on dashboard instead of returning to launcher */ }
+                    }
                     val myMuse = remember(state.avatarVersion, Assistant.settings.myMuse) {
                         if (Assistant.settings.myMuse) MyMuseAssets.load(java.io.File(filesDir, "avatar")) else null
                     }

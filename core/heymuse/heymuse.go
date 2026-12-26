@@ -534,13 +534,13 @@ func (a *App) ReadWorkspaceFile(path string) (string, error) {
 }
 
 // ReadWorkspaceBytes reads a binary file (e.g. choice card image) from the paired Muse's workspace,
-// up to maxBytes (capped at 4 MiB). It blocks; call it off the main thread.
+// up to maxBytes (capped at 16 MiB). It blocks; call it off the main thread.
 func (a *App) ReadWorkspaceBytes(path string, maxBytes int) ([]byte, error) {
 	if path == "" {
 		return nil, errors.New("empty path")
 	}
-	if maxBytes <= 0 || maxBytes > 4<<20 {
-		maxBytes = 4 << 20
+	if maxBytes <= 0 || maxBytes > 16<<20 {
+		maxBytes = 16 << 20
 	}
 	a.mu.Lock()
 	r := a.client
