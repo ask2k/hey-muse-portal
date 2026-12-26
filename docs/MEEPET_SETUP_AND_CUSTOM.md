@@ -213,3 +213,13 @@ gh run download <RUN_ID> -R ask2k/hey-muse-portal -D .\apk_out
   - **Spotify**: Google Play 非依存で動きやすく、Spotify Connect や Muse 経由の API 制御と相性が良い
   - **YouTube Music**: 上記 YouTube ミニプレイヤー / `WebView` の延長で再生しやすい
   - **Apple Music / Amazon Music**: 公式アプリは Play サービス依存・認証負荷があるため実機検証が必要
+- [ ] **「どっちがいい？」選択カード（画像＆テキスト対応・チャット画面不要）**
+  - `workspace/dashboard/choice.json`（`id`, `title`, `options: [{ label, desc, image, reply }]`）を監視し、新しい `id` のときだけ自動ポップアップ
+  - 画像パス指定時は既存 `ReadFile` で候補画像を大きく並べて表示（テキストのみなら大ボタン表示）
+  - タップすると `AskText(reply)` で Muse へ返答して閉じる（`×後で` で非表示・再表示バッジ付き）
+  - 選択肢を 1 つ（「閉じる」のみ）にすれば、Muse が作った画像・図を単発で大きく見せるビューアとしても兼用可能
+- [ ] **作業中（Busy）ステータス表示（画像生成などの重い処理向け）**
+  - `workspace/dashboard/status.json`（`busy`, `task`, `kind`, `started_at`）を監視し、処理中であることを家族にも一目で分かりやすく表示
+  - キャラ枠のオレンジ／黄色脈動リング＋取得済みアバター動画（`making_something` / `working` / `waiting_for_subagents`）を自動再生
+  - タスク内容と経過時間カウンター（例: `冬のコートの画像を作成中… 0:38`）を表示し、通常タップの割り込みをガード
+  - 完了（`busy: false`）時に軽いチャイム＋字幕通知、成果物があれば上記 `choice.json` ポップアップへそのまま連携
